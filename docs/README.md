@@ -11,6 +11,7 @@ Public entry points:
 | [env_config.md](env_config.md) | ABI / `time_t` environment configuration |
 | [usage/RUNNING_FULL_PIPELINE.md](usage/RUNNING_FULL_PIPELINE.md) | Pipeline modes and flags |
 | [usage/CONFIG_DETECTOR_USAGE.md](usage/CONFIG_DETECTOR_USAGE.md) | Experimental `tacs detect` |
+| [usage/CI_DETERMINISTIC_SCAN.md](usage/CI_DETERMINISTIC_SCAN.md) | Deterministic GitHub Actions scan pilot (artifact only) |
 | [config_detector.md](config_detector.md) | Detector design notes |
 | [report_renderer.md](report_renderer.md) | Text/HTML rendering |
 | [release_checklist.md](release_checklist.md) | Maintainer release / GitHub metadata checklist |

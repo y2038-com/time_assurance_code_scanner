@@ -1,0 +1,121 @@
+# Copyright (c) 2026 Y2038.com LLC
+# SPDX-License-Identifier: Apache-2.0
+
+# Informational deterministic scan pilot (not a supported reusable Action).
+# Keep this job out of required status checks: candidates never fail it, but
+# installation, configuration, scan, validation, and upload errors do.
+name: TACS Deterministic Scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tacs-scan-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tacs-scan:
+    name: TACS (informational)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    env:
+      TACS_LLM_PROVIDER: none
+      TACS_SCAN_ROOT: tests/patterns
+      TACS_RULES: src/tacs/rules/y2038_sample_rules.json
+      TACS_ENV_CONFIG: configs/ci.ilp32_signed_32bit.env_config.json
+      TACS_MIN_RISK: medium
+      TACS_ARTIFACT_NAME: tacs-deterministic-results
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install TACS
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install .
+          tacs version
+
+      - name: Verify checked-out revision
+        id: revision
+        run: |
+          scanned="$(git rev-parse HEAD)"
+          if [ "$scanned" != "$GITHUB_SHA" ]; then
+            echo "::error::Checked-out revision $scanned does not match GITHUB_SHA $GITHUB_SHA"
+            exit 1
+          fi
+          echo "sha=$scanned" >> "$GITHUB_OUTPUT"
+
+      - name: Validate target environment config
+        run: python scripts/ci_scan_report.py validate-env "$TACS_ENV_CONFIG"
+
+      - name: Run deterministic scan
+        run: |
+          out="$RUNNER_TEMP/tacs-results"
+          mkdir -p "$out"
+          tacs scan \
+            --root "$TACS_SCAN_ROOT" \
+            --rules "$TACS_RULES" \
+            --env-config "$TACS_ENV_CONFIG" \
+            --llm none \
+            --min-risk "$TACS_MIN_RISK" \
+            --out "$out/findings.json"
+
+      - name: Validate report and write summary
+        env:
+          TACS_SCANNED_SHA: ${{ steps.revision.outputs.sha }}
+          TACS_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          out="$RUNNER_TEMP/tacs-results"
+          python scripts/ci_scan_report.py finalize \
+            --report "$out/findings.json" \
+            --env-config "$TACS_ENV_CONFIG" \
+            --rules "$TACS_RULES" \
+            --source-sha "$TACS_SCANNED_SHA" \
+            --event-name "$GITHUB_EVENT_NAME" \
+            --pr-head-sha "$TACS_PR_HEAD_SHA" \
+            --min-risk "$TACS_MIN_RISK" \
+            --artifact-name "$TACS_ARTIFACT_NAME" \
+            --provenance-out "$out/provenance.json" \
+            --summary-out "$RUNNER_TEMP/tacs-summary.md"
+          cp "$TACS_ENV_CONFIG" "$out/env_config.json"
+
+      - name: Upload results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.TACS_ARTIFACT_NAME }}
+          path: |
+            ${{ runner.temp }}/tacs-results/findings.json
+            ${{ runner.temp }}/tacs-results/provenance.json
+            ${{ runner.temp }}/tacs-results/env_config.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Write job summary
+        run: cat "$RUNNER_TEMP/tacs-summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record unsuccessful run
+        if: failure()
+        run: |
+          {
+            echo "## TACS deterministic scan (informational)"
+            echo
+            echo "**TACS workflow unsuccessful.** One or more workflow steps failed. See the"
+            echo "failed step's log for details. A successful time-assurance assessment must"
+            echo "not be inferred from this workflow run."
+          } >> "$GITHUB_STEP_SUMMARY"

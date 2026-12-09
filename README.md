@@ -16,9 +16,10 @@ This repository is the open-source scanner engine and CLI. It is the code-scanni
 ## Status
 
 **v0.2.0** — stable CLI-first scanning pipeline. Public
-result documents use **schema_version `1.2`** (`candidates[]`, `assessments[]`,
-`findings[]`, plus optional `meta.llm_provider` / `meta.reasoning_effort`).
-Schema **1.1** reports still load and render. See [CHANGELOG.md](CHANGELOG.md).
+result documents use **schema_version `1.3`** (`candidates[]`, `assessments[]`,
+`findings[]`, optional `meta.llm_provider` / `meta.reasoning_effort`, and
+optional `candidates[].propagation_paths`). Schema **1.0**–**1.2** reports still
+load and render. See [CHANGELOG.md](CHANGELOG.md).
 
 | Command | Purpose |
 |---------|---------|

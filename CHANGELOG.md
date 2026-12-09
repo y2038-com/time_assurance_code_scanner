@@ -11,6 +11,15 @@ currently **1.3**.
 
 ## Unreleased
 
+- Add an informational deterministic GitHub Actions workflow pilot
+  (`.github/workflows/tacs-scan.yml`). It scans `tests/patterns` with
+  `--llm none` against an explicit synthetic ILP32 / signed 32-bit `time_t`
+  target (`configs/ci.ilp32_signed_32bit.env_config.json`), verifies the
+  checked-out revision, checks the canonical report's structure and
+  deterministic consistency, and uploads it with provenance as a 14-day
+  artifact. Findings never fail the job. This is not a supported reusable
+  Action and adds no SARIF output; the report schema is unchanged at **1.3**.
+  See `docs/usage/CI_DETERMINISTIC_SCAN.md`.
 - Fix Stage 3 ``time_functions`` population so recognized *time-value
   producers* are no longer gated on ``category == "function"`` (issue #62).
   Descriptive packaged categories such as ``Current Time`` and
