@@ -3261,126 +3261,17 @@ Timing (ms):
     
     def save_results(self, results: ScanResults, output_path: str):
         """
-        Save scan results to JSON file.
-        
+        Publish the canonical public result document.
+
+        Builds, validates, and atomically writes the report. Raises
+        ``ReportSerializationError`` (or its ``ReportPublicationError``
+        subclass) instead of writing an incomplete or degraded document; on
+        failure an existing file at ``output_path`` is left unchanged.
+
         Args:
             results: Scan results to save
             output_path: Path to output file
         """
-        def _model_to_dict(obj):
-            return obj.model_dump() if hasattr(obj, 'model_dump') else obj.dict()
+        from tacs.core.report_writer import write_public_report
 
-        def _finding_to_dict(finding: Finding) -> Dict[str, Any]:
-            """Serialize one finding to a JSON-safe dict; ensure function_id is always a string."""
-            try:
-                d = _model_to_dict(finding)
-            except Exception:
-                d = finding.__dict__ if hasattr(finding, '__dict__') else {}
-            if isinstance(d, dict):
-                fid = d.get('function_id')
-                if fid is None or (isinstance(fid, str) and not fid.strip()):
-                    d['function_id'] = 'unknown'
-                elif not isinstance(fid, str):
-                    d['function_id'] = str(fid)
-            return d
-
-        from tacs.core.candidate_evidence import summarize_serialized_candidates
-        from tacs.core.model_assessment import summarize_serialized_assessments
-        from tacs.core.schema import PUBLIC_RESULT_SCHEMA_VERSION
-
-        schema_version = getattr(results, "schema_version", None) or PUBLIC_RESULT_SCHEMA_VERSION
-        candidates = list(getattr(results, "candidates", None) or [])
-        assessments = list(getattr(results, "assessments", None) or [])
-
-        def _candidate_to_dict(c: Any) -> Dict[str, Any]:
-            try:
-                return _model_to_dict(c)
-            except Exception:
-                return dict(getattr(c, "__dict__", {}) or {})
-
-        def _assessment_to_dict(a: Any) -> Dict[str, Any]:
-            from tacs.core.model_assessment import assessment_to_public_dict
-
-            return assessment_to_public_dict(a)
-
-        def _reconcile_meta(
-            meta_obj: Any,
-            cand_rows: List[Dict[str, Any]],
-            assessment_rows: List[Dict[str, Any]],
-            finding_rows: List[Dict[str, Any]],
-        ) -> Dict[str, Any]:
-            """Attach summaries from the arrays about to be written."""
-            try:
-                meta = _model_to_dict(meta_obj) if meta_obj is not None else {}
-            except Exception:
-                meta = {}
-            if not isinstance(meta, dict):
-                meta = {}
-            meta["candidate_summary"] = _model_to_dict(
-                summarize_serialized_candidates(
-                    cand_rows,
-                    findings_count=len(finding_rows),
-                )
-            )
-            meta["assessment_summary"] = _model_to_dict(
-                summarize_serialized_assessments(
-                    assessment_rows,
-                    findings_count=len(finding_rows),
-                )
-            )
-            return meta
-
-        try:
-            cand_rows = [_candidate_to_dict(c) for c in candidates]
-            assessment_rows = [_assessment_to_dict(a) for a in assessments]
-            finding_rows = [_finding_to_dict(f) for f in results.findings]
-            out = {
-                'schema_version': schema_version,
-                'meta': _reconcile_meta(
-                    results.meta, cand_rows, assessment_rows, finding_rows
-                ),
-                'candidates': cand_rows,
-                'assessments': assessment_rows,
-                'findings': finding_rows,
-            }
-        except Exception:
-            cand_rows = []
-            for c in candidates:
-                try:
-                    cand_rows.append(_candidate_to_dict(c))
-                except Exception:
-                    continue
-            assessment_rows = []
-            for a in assessments:
-                try:
-                    assessment_rows.append(_assessment_to_dict(a))
-                except Exception:
-                    continue
-            finding_rows = []
-            for f in results.findings:
-                try:
-                    finding_rows.append(_finding_to_dict(f))
-                except Exception:
-                    finding_rows.append({
-                        'file': getattr(f, 'file', ''),
-                        'region': getattr(f, 'region', {}),
-                        'function_id': str(getattr(f, 'function_id', None) or 'unknown'),
-                        'y2038_issue': getattr(getattr(f, 'y2038_issue', None), 'value', 'abstain'),
-                        'confidence': getattr(f, 'confidence', 0.0),
-                        'reason': getattr(f, 'reason', ''),
-                    })
-            out = {
-                'schema_version': schema_version,
-                'meta': _reconcile_meta(
-                    getattr(results, "meta", None),
-                    cand_rows,
-                    assessment_rows,
-                    finding_rows,
-                ),
-                'candidates': cand_rows,
-                'assessments': assessment_rows,
-                'findings': finding_rows,
-            }
-
-        with open(output_path, 'w', encoding='utf-8') as f:
-            json.dump(out, f, indent=2)
+        write_public_report(results, output_path)

@@ -341,8 +341,52 @@ def filter_candidate_ids(
     return out
 
 
+def _normalize_public_assessment(raw: dict[str, Any]) -> dict[str, Any]:
+    """Apply the public allowlist, path redaction, reason bound, and confidence clamp."""
+    out: dict[str, Any] = {}
+    for key in PUBLIC_ASSESSMENT_KEYS:
+        if key not in raw:
+            continue
+        value = raw[key]
+        if hasattr(value, "value") and not isinstance(value, (str, bytes, bool, int, float)):
+            value = value.value
+        if key == "candidate_ids":
+            if isinstance(value, list):
+                value = [str(x) for x in value]
+            else:
+                value = []
+        if key == "reason" and isinstance(value, str):
+            value = _bound_reason(_redact_absolute_paths(value))
+        if key == "confidence":
+            value = _clamp_confidence(value)
+        out[key] = value
+    return out
+
+
+def canonical_assessment_to_public_dict(assessment: ModelAssessment) -> dict[str, Any]:
+    """Serialize one assessment for the canonical report, without recovery.
+
+    Same allowlist and sanitization as ``assessment_to_public_dict``, but a
+    conversion failure propagates and no identity or execution_status value is
+    ever substituted, so a serialization error cannot become an analysis_error.
+    A serializer warning (a field holding a value of the wrong type) is an
+    error; its message quotes the input, so callers must not display it.
+    """
+    if not isinstance(assessment, ModelAssessment):
+        raise TypeError("canonical assessments must be ModelAssessment instances")
+    out = _normalize_public_assessment(assessment.model_dump(mode="json", warnings="error"))
+    missing = [key for key in PUBLIC_ASSESSMENT_KEYS if key not in out]
+    if missing:
+        raise ValueError(f"assessment row is missing public fields: {', '.join(missing)}")
+    return out
+
+
 def assessment_to_public_dict(assessment: Any) -> Dict[str, Any]:
-    """Serialize one assessment with an allowlist (no bodies/prompts/extras)."""
+    """Serialize one assessment with an allowlist (no bodies/prompts/extras).
+
+    Lenient: recovers from unreadable inputs and fills identity defaults. The
+    canonical report writer uses ``canonical_assessment_to_public_dict``.
+    """
     raw: Dict[str, Any]
     try:
         if hasattr(assessment, "model_dump"):
@@ -365,23 +409,7 @@ def assessment_to_public_dict(assessment: Any) -> Dict[str, Any]:
             except Exception:
                 continue
 
-    out: Dict[str, Any] = {}
-    for key in PUBLIC_ASSESSMENT_KEYS:
-        if key not in raw:
-            continue
-        value = raw[key]
-        if hasattr(value, "value") and not isinstance(value, (str, bytes, bool, int, float)):
-            value = value.value
-        if key == "candidate_ids":
-            if isinstance(value, list):
-                value = [str(x) for x in value]
-            else:
-                value = []
-        if key == "reason" and isinstance(value, str):
-            value = _bound_reason(_redact_absolute_paths(value))
-        if key == "confidence":
-            value = _clamp_confidence(value)
-        out[key] = value
+    out = _normalize_public_assessment(raw)
     # Required identity fields with safe defaults if missing after failure.
     out.setdefault("assessment_id", "assessment:unknown")
     out.setdefault("function_id", "unknown")

@@ -166,11 +166,20 @@ internal consistency of the serialized report as a deterministic result:
   ID.
 
 If a check fails, `finalize` writes no provenance or summary, and no artifact is
-uploaded. Passing these checks does not establish that the report is authentic,
-that no records were dropped before the report was serialized (the scanner's
-serialization fallback can skip rows it cannot serialize and then reconcile the
-counts from the remaining rows), or that the scanned code is free of time
-rollover defects.
+uploaded.
+
+The scanner checks serialization completeness itself, relative to its own
+result collections. Before writing `findings.json` it checks that every
+candidate, assessment, and finding in those collections serialized without
+serializer warnings, that row counts and `candidate_id`/`assessment_id`
+sequences match, and that the encoded report validates against the public
+schema; it then replaces the file in one rename. If any of that fails,
+`tacs scan` exits nonzero, the "Run deterministic scan" step fails, and nothing
+is uploaded. These checks run before the helper's and do not replace them.
+
+Passing all of these checks does not establish that the report is authentic,
+that discovery found every relevant construct, or that the scanned code is free
+of time rollover defects.
 
 Any failed step adds this note to the job summary:
 

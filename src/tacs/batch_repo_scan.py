@@ -383,8 +383,20 @@ def run_repo_scan_with_deadline(
 
 
 def discard_staged_findings(per_repo_dir: Path) -> None:
-    """Remove a staged findings file left behind by an interrupted child."""
-    try:
-        (per_repo_dir / STAGED_FINDINGS_NAME).unlink()
-    except OSError:
-        pass
+    """Remove a staged findings file left behind by an interrupted child.
+
+    Also removes the report writer's temporary files for the staged name,
+    which a child killed mid-publication can leave beside it. Safe only because
+    the parent calls this only after ``run_child_with_deadline`` has returned,
+    by which point the child has exited or been killed, and repositories are
+    scanned one at a time, each into its own directory, so no live writer can
+    own these files.
+    """
+    from tacs.core.report_writer import temporary_report_paths
+
+    staged = per_repo_dir / STAGED_FINDINGS_NAME
+    for path in [staged, *temporary_report_paths(staged)]:
+        try:
+            path.unlink()
+        except OSError:
+            pass
