@@ -198,6 +198,62 @@ You can adjust the batch size:
 
 **Note:** The scanner will automatically reduce batch size if lines are extremely long to avoid context window errors.
 
+## Report output and exit status
+
+The file named by `--out` (default `findings.json`) is the canonical report.
+`tacs scan` either publishes it complete or does not publish it:
+
+- Every candidate, model assessment, and compatibility finding in the scan's
+  result collections must serialize, without serializer warnings (a field
+  holding a value of the wrong type is an error, not something to coerce). Row
+  counts and in-report `candidate_id` and `assessment_id` sequences are checked
+  against those collections, and a missing `schema_version` is an error rather
+  than being filled in. The encoded JSON (NaN and Infinity are rejected) must
+  validate against the public result schema before anything is written.
+- The report is written to a temporary file in the destination directory
+  (`.<name>.<random>.tmp`) and moved over the destination in one rename. If
+  any step fails, an existing file at `--out` is left byte-for-byte unchanged
+  and no new file appears. Removal of the temporary file is attempted on every
+  handled failure; it can fail if the filesystem refuses the deletion.
+- A failure makes `tacs scan` exit with a nonzero status (1) and log
+  `Scan failed: canonical report serialization failed: ...` or
+  `... publication failed: ...`. The message names the collection, record
+  index, field or stage, and the exception class, never record contents,
+  identifiers, or dictionary keys. `Results saved to:` is printed only after a
+  successful publication. In a `tacs repos` batch, the repository is recorded
+  as failed with error category `SCAN_FAILED`.
+
+Check the exit status of each invocation. A file left at `--out` after a failed
+run is the previous report, not a result of that run. The scan session folder
+(`results/scans/<run-id>/`, and `results/scans/latest`) is written while the
+scan runs and can show a completed summary even when publication then fails;
+analysis completing and the report being published are separate events.
+
+Destination rules:
+
+- A new report gets owner-only permissions (`0600` on POSIX). Replacing an
+  existing regular file copies its permission bits where the platform supports
+  it; ownership, ACLs, and extended attributes are not carried over.
+- A symbolic link (including a dangling one), a directory, or another special
+  file at `--out` is rejected; the link and its target are not modified. A
+  missing destination directory is an error; it is not created.
+- A destination the scanning process cannot write is rejected rather than
+  replaced. This is the process's effective access, not the permission bits
+  alone: a privileged process (for example root on POSIX) can be allowed to
+  replace a file whose bits mark it read-only.
+- On Windows, replacement can fail (and the scan exits 1) when another process
+  has the destination open without sharing delete access. This is documented,
+  not exercised by the Linux test suite.
+- A process killed during publication can leave a `.<name>.*.tmp` file beside
+  the destination; the destination itself is never partially written. No fsync
+  is performed, so durability across power loss is not guaranteed.
+
+A published report is complete relative to the scan's own result collections,
+internally consistent, and schema-valid. It is not proof that discovery found
+every relevant construct, that the report is authentic, that references
+between collections are consistent beyond the checks above, or that the code is
+free of time rollover defects.
+
 ## Verification
 
 To verify that time_t aliases are being passed to Stage S1, Pass P1 on the

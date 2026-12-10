@@ -11,6 +11,30 @@ currently **1.3**.
 
 ## Unreleased
 
+- Make canonical report publication fail closed (issue #66). `tacs scan` no
+  longer drops candidate or assessment rows it cannot serialize, substitutes
+  degraded finding rows, treats a missing collection as empty, or falls back to
+  a reduced document. Every record in the scan's result collections must
+  convert without serializer warnings; counts, in-report
+  `candidate_id`/`assessment_id` sequences, and recomputed summaries are
+  checked; a missing `schema_version` is an error rather than being filled in;
+  the encoded text (NaN/Infinity rejected) must validate as schema **1.3**
+  before anything is written. The report is then written to a temporary file
+  in the destination directory and moved into place with `os.replace`, so a
+  failure leaves an existing report unchanged; temporary-file removal is
+  attempted on handled failures. A failure makes `tacs scan` exit nonzero; a
+  `tacs repos` batch records the repository as failed under the existing
+  `SCAN_FAILED` category and removes the writer's temporary files with the
+  staged report. Messages name only the collection, index, field or stage, and
+  exception class. New reports are created owner-only; replacing an existing
+  file keeps its permission bits where supported (not ownership, ACLs, or
+  extended attributes); symbolic links, directories, special files,
+  destinations the process cannot write, and missing directories are rejected.
+  On Windows, replacement can fail when another process holds the destination
+  open. Finding `function_id` normalization and assessment sanitization are
+  unchanged, and valid reports are byte-identical to before. A published report
+  is not proof of discovery completeness or authenticity. See
+  `docs/usage/RUNNING_FULL_PIPELINE.md`.
 - Add an informational deterministic GitHub Actions workflow pilot
   (`.github/workflows/tacs-scan.yml`). It scans `tests/patterns` with
   `--llm none` against an explicit synthetic ILP32 / signed 32-bit `time_t`
