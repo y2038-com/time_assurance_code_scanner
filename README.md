@@ -107,6 +107,23 @@ tacs scan \
 
 Then open `findings.json`. For providers, troubleshooting, and batch/render, see **[QUICK_START.md](QUICK_START.md)**.
 
+## GitHub CI/CD integration
+
+TACS can run in GitHub Actions workflows through its public CLI in deterministic
+mode (`--llm none`), without LLM provider credentials. The
+[TACS CI demonstration](https://github.com/y2038-com/tacs-ci-demo) shows an
+independent C project installing TACS from a pinned source revision, scanning
+against a target environment it defines, and publishing the canonical JSON
+report, the configuration, and provenance as workflow artifacts. It is
+informational: review candidates do not fail the workflow, while installation,
+configuration, scan, validation, and artifact publication failures remain
+visible.
+
+This is ordinary artifact-based integration, not a supported reusable GitHub
+Action or GitHub code scanning integration. See
+[docs/usage/CI_DETERMINISTIC_SCAN.md](docs/usage/CI_DETERMINISTIC_SCAN.md#using-tacs-from-another-repository)
+for the approach and TACS's own internal CI pilot.
+
 ## Layout
 
 | Path | Purpose |
@@ -132,6 +149,7 @@ Then open `findings.json`. For providers, troubleshooting, and batch/render, see
 | [docs/env_config.md](docs/env_config.md) | Current | Environment / ABI configuration |
 | [docs/usage/RUNNING_FULL_PIPELINE.md](docs/usage/RUNNING_FULL_PIPELINE.md) | Current | Function-first vs legacy pipeline flags |
 | [docs/usage/CONFIG_DETECTOR_USAGE.md](docs/usage/CONFIG_DETECTOR_USAGE.md) | Current | Experimental `tacs detect` |
+| [docs/usage/CI_DETERMINISTIC_SCAN.md](docs/usage/CI_DETERMINISTIC_SCAN.md) | Current | Deterministic GitHub Actions scanning: internal pilot and use from another repository |
 | [docs/config_detector.md](docs/config_detector.md) | Current | Detector design notes |
 | [docs/report_renderer.md](docs/report_renderer.md) | Current | Text/HTML rendering |
 | [docs/prd/Scanning-Workflow.md](docs/prd/Scanning-Workflow.md) | Design-era | Original TACS scanner workflow design (not CLI source of truth) |
