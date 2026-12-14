@@ -9,6 +9,9 @@ This is an internal pilot of CI integration, not a supported reusable GitHub
 Action. SARIF output (issue #30) and a supported GitHub Action (issue #31) are
 separate future work; SARIF is still planned to come first.
 
+To run TACS from a different repository's workflow, see
+[Using TACS from another repository](#using-tacs-from-another-repository).
+
 ## Triggers
 
 - Manual: **Actions → TACS Deterministic Scan → Run workflow**
@@ -223,3 +226,151 @@ A fresh output directory avoids stale files; `--summary-out` appends, so reusing
 one would duplicate the summary. As with any `tacs scan`, the scan session
 directory is written under `results/scans/` in the working directory. It is not
 uploaded.
+
+## Using TACS from another repository
+
+The workflow above scans TACS's own fixtures from a TACS checkout. An
+independent project can run the same public CLI in its own workflow. The
+[TACS CI demonstration](https://github.com/y2038-com/tacs-ci-demo) is a small,
+separate C project that does this. Its
+[workflow](https://github.com/y2038-com/tacs-ci-demo/blob/main/.github/workflows/tacs-scan.yml)
+and [README](https://github.com/y2038-com/tacs-ci-demo/blob/main/README.md)
+contain the complete implementation and the commands for reproducing it
+locally; this section summarizes the approach.
+
+The demonstration is an example of ordinary artifact-based GitHub Actions
+integration. It is not a supported reusable Action, a GitHub code scanning
+integration, or a check that fails on candidates. Its workflow:
+
+1. Installs TACS with a normal `pip install` from a pinned full Git commit SHA,
+   then checks the installed package's recorded source URL and commit.
+2. Locates the rule catalog shipped in the installed package.
+3. Declares its own target environment configuration and validates it against
+   the environment schema shipped in the installed package.
+4. Runs `tacs scan` with explicit deterministic settings from a temporary
+   working directory.
+5. Checks the canonical report and uploads it, with the configuration and a
+   provenance record, as a workflow artifact.
+6. Writes an informational job summary of counts read from the report.
+
+### Installing a pinned revision
+
+```bash
+python -m pip install "time-assurance-code-scanner @ git+https://github.com/y2038-com/time_assurance_code_scanner.git@9ca6e740eba5a07e1a9ca69678c919790584819a"
+```
+
+The demonstration was validated with this commit. That source snapshot reports
+package version `0.2.0` but includes development changes made after the 0.2.0
+release, so installing the released 0.2.0 distribution from PyPI does not
+reproduce the validated demonstration. Pin a full 40-character commit SHA
+rather than a branch or tag name. Pinning the TACS source does not pin its
+Python dependencies, which are resolved at install time.
+
+### Rules, configuration, and scan
+
+A consumer checkout has no `src/tacs/rules/` directory. Locate the standard
+catalog in the installed package with `importlib.resources`:
+
+```bash
+RULES="$(python -c 'import importlib.resources as r; print(r.files("tacs") / "rules" / "y2038_sample_rules.json")')"
+```
+
+The environment schema is shipped the same way, as
+`envui/schemas/environment.schema.json`. `tacs scan --env-config` does not
+currently apply every constraint in that schema, so the demonstration validates
+its configuration against the packaged schema with `jsonschema` (a TACS
+dependency) before scanning, and stops if validation fails.
+
+The scan itself uses explicit settings:
+
+```bash
+mkdir -p "$RUNNER_TEMP/tacs-work" "$RUNNER_TEMP/tacs-output"
+cd "$RUNNER_TEMP/tacs-work"
+tacs scan \
+  --root "$GITHUB_WORKSPACE/src" \
+  --rules "$RULES" \
+  --env-config "$GITHUB_WORKSPACE/.tacs/target.env_config.json" \
+  --llm none \
+  --min-risk medium \
+  --out "$RUNNER_TEMP/tacs-output/findings.json"
+```
+
+- `tacs scan` writes intermediate session files under `results/scans/` relative
+  to the current working directory. Running from a temporary directory keeps
+  them out of the checkout and the artifact.
+- `**/tests/**` is excluded by default. Supplying any `--exclude` replaces that
+  default list rather than adding to it.
+- `--llm none` makes no LLM provider requests and needs no provider
+  credentials. Whether TACS looks up provider credentials when LLM analysis is
+  disabled is a separate question, tracked in
+  [issue #67](https://github.com/y2038-com/time_assurance_code_scanner/issues/67).
+
+### Artifact and provenance
+
+| File | Contents |
+|------|----------|
+| `findings.json` | Canonical TACS report, byte-for-byte as TACS wrote it; authoritative |
+| `env_config.json` | Exact copy of the consumer-declared target environment configuration |
+| `provenance.json` | Scanner identity, consumer revisions, scan parameters, and SHA-256 digests |
+
+- The scanner is identified by its own pinned commit, and the consumer checkout
+  by a separate revision.
+- Pull request runs scan GitHub's temporary merge commit by default, not the PR
+  head. The demonstration records the scanned commit and, for pull requests,
+  the PR head commit.
+- SHA-256 digests tie `findings.json` and `env_config.json` to the provenance
+  record. The provenance is a consistency record written by the workflow run,
+  not an independent attestation.
+- The demonstration keeps artifacts for 14 days.
+
+The demonstration's helper script and provenance format belong to that
+repository. They are not TACS APIs, and TACS makes no compatibility commitment
+for them.
+
+### Validation
+
+The demonstration was validated on GitHub-hosted Ubuntu 24.04 runners with
+Python 3.12:
+
+- [Initial implementation pull request](https://github.com/y2038-com/tacs-ci-demo/pull/1)
+- [Push to `main`](https://github.com/y2038-com/tacs-ci-demo/actions/runs/48663768381)
+- [Manual workflow dispatch](https://github.com/y2038-com/tacs-ci-demo/actions/runs/48666342628)
+- [Zero-candidate scan](https://github.com/y2038-com/tacs-ci-demo/pull/2), which
+  succeeded and published the normal artifact
+- [Invalid target configuration](https://github.com/y2038-com/tacs-ci-demo/pull/3),
+  an intentionally failing negative-path test: configuration validation
+  rejected the file before scanning, and no artifact was published
+
+Neither test pull request was merged. On the demonstration's 7 source files
+(164 lines), the reference scan reports 14 deterministic candidates in 6
+functions, 6 compatibility findings, and no model assessments. These counts
+describe one small example; they are not a measure of detection coverage or
+performance.
+
+### Limitations and trust
+
+- The demonstration's target environment is synthetic, not a characterization
+  of a deployed product.
+- Review candidates never fail the workflow. Installation, configuration, scan,
+  validation, and artifact publication failures do.
+- The demonstration workflow runs with `contents: read` permission only and
+  uses no secrets. As in the [trust model](#trust-model) above, its workflow,
+  configuration, and helper come from the revision under review, so a pull
+  request can change what is scanned and reported.
+- The canonical report contains source context (see
+  [Source context in the artifact](#source-context-in-the-artifact)).
+  Workflow artifacts may be accessible to users with repository read
+  access, including users outside the project for public repositories.
+  Consider source-code sensitivity, repository visibility, access
+  permissions, and artifact retention before publishing scan reports.
+
+Findings are candidates for human review, not confirmed defects. A clean scan
+does not establish that the code is free of time rollover risks.
+
+### Future work
+
+[SARIF export (issue #30)](https://github.com/y2038-com/time_assurance_code_scanner/issues/30)
+and a
+[supported reusable GitHub Action (issue #31)](https://github.com/y2038-com/time_assurance_code_scanner/issues/31)
+are separate future work. Neither exists today, and the demonstration does not
+depend on them.

@@ -44,6 +44,12 @@ currently **1.3**.
   artifact. Findings never fail the job. This is not a supported reusable
   Action and adds no SARIF output; the report schema is unchanged at **1.3**.
   See `docs/usage/CI_DETERMINISTIC_SCAN.md`.
+- Document deterministic GitHub Actions integration from another repository
+  using the public TACS CLI, validated with the separate
+  [TACS CI demonstration](https://github.com/y2038-com/tacs-ci-demo) repository
+  (canonical report artifacts with scanner and consumer provenance). See
+  `docs/usage/CI_DETERMINISTIC_SCAN.md`. Documentation only; no code, schema,
+  or workflow changes.
 - Fix Stage 3 ``time_functions`` population so recognized *time-value
   producers* are no longer gated on ``category == "function"`` (issue #62).
   Descriptive packaged categories such as ``Current Time`` and

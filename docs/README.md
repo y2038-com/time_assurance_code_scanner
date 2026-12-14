@@ -11,7 +11,8 @@ Public entry points:
 | [env_config.md](env_config.md) | ABI / `time_t` environment configuration |
 | [usage/RUNNING_FULL_PIPELINE.md](usage/RUNNING_FULL_PIPELINE.md) | Pipeline modes and flags |
 | [usage/CONFIG_DETECTOR_USAGE.md](usage/CONFIG_DETECTOR_USAGE.md) | Experimental `tacs detect` |
-| [usage/CI_DETERMINISTIC_SCAN.md](usage/CI_DETERMINISTIC_SCAN.md) | Deterministic GitHub Actions scan pilot (artifact only) |
+| [usage/CI_DETERMINISTIC_SCAN.md](usage/CI_DETERMINISTIC_SCAN.md) | Deterministic GitHub Actions scan pilot (artifact only) and using TACS from another repository |
+| [TACS CI demonstration](https://github.com/y2038-com/tacs-ci-demo) | Independent example repository running TACS in its own GitHub Actions workflow |
 | [config_detector.md](config_detector.md) | Detector design notes |
 | [report_renderer.md](report_renderer.md) | Text/HTML rendering |
 | [release_checklist.md](release_checklist.md) | Maintainer release / GitHub metadata checklist |
