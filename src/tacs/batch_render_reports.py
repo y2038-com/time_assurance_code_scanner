@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Y2038.com LLC
 # SPDX-License-Identifier: Apache-2.0
 
-"""Render findings JSON or a batch run directory to text/HTML (``tacs render``)."""
+"""Render findings JSON or a batch run directory to text/HTML/SARIF (``tacs render``)."""
 
 from __future__ import annotations
 
@@ -26,6 +26,40 @@ from report_renderer.renderers import render_html, render_text, write_html_file
 from tacs.core.path_utils import display_local_path
 
 RenderMode = Literal["single", "batch"]
+
+def _reject_sarif_incompatible_options(args: argparse.Namespace) -> None:
+    """Reject explicitly supplied options that do not apply to SARIF export."""
+    if getattr(args, "only", None) is not None:
+        raise SystemExit("error: --only is not supported with --format sarif")
+    if getattr(args, "min_confidence", None) is not None:
+        raise SystemExit("error: --min-confidence is not supported with --format sarif")
+    if getattr(args, "file_glob", None):
+        raise SystemExit("error: --file-glob is not supported with --format sarif")
+    if getattr(args, "rule", None):
+        raise SystemExit("error: --rule is not supported with --format sarif")
+    if getattr(args, "sort", None) is not None:
+        raise SystemExit("error: --sort is not supported with --format sarif")
+    if getattr(args, "strict", False):
+        raise SystemExit("error: --strict is not supported with --format sarif")
+    if getattr(args, "list", False):
+        raise SystemExit("error: --list is not supported with --format sarif")
+    if getattr(args, "finding", None) is not None:
+        raise SystemExit("error: --finding is not supported with --format sarif")
+    if getattr(args, "group_by", None) is not None:
+        raise SystemExit("error: --group-by is not supported with --format sarif")
+    if getattr(args, "title", None) is not None:
+        raise SystemExit("error: --title is not supported with --format sarif")
+    if getattr(args, "open", False):
+        raise SystemExit("error: --open is not supported with --format sarif")
+    if getattr(args, "out_dir", None) is not None:
+        raise SystemExit("error: --out-dir is not supported with --format sarif")
+
+
+def _reject_nonsarif_path_prefix(args: argparse.Namespace) -> None:
+    if getattr(args, "sarif_path_prefix", None) is not None and args.format != "sarif":
+        raise SystemExit(
+            "error: --sarif-path-prefix is only valid with --format sarif"
+        )
 
 
 def _repo_dirs(batch_run_dir: Path) -> list[Path]:
@@ -111,6 +145,63 @@ def detect_render_mode(path: Path) -> tuple[RenderMode, Path]:
     )
 
 
+def _sarif_destination_path(raw: str) -> Path:
+    """Build a SARIF output path without resolving through a final symlink.
+
+    Parent directories are resolved so relative destinations are absolute, but
+    the final path component is preserved so ``publish.write_sarif_document``
+    can ``lstat`` and reject a symbolic-link destination before replacement.
+    Text/HTML destinations continue to use ``Path.resolve()`` elsewhere.
+    """
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    parent = path.parent.resolve()
+    return parent / path.name
+
+
+def _text_html_defaults(args: argparse.Namespace) -> tuple[str, str, str, list[str], list[str]]:
+    """Restore baseline text/HTML defaults without truthiness collapsing empties.
+
+    ``None`` means the option was omitted (apply baseline default). An
+    explicitly supplied empty ``--title`` is preserved.
+    """
+    sort_mode = "file" if args.sort is None else args.sort
+    group_by = "file" if args.group_by is None else args.group_by
+    title = "Y2038 Scan Report" if args.title is None else args.title
+    file_globs = [] if args.file_glob is None else list(args.file_glob)
+    rules = [] if args.rule is None else list(args.rule)
+    return sort_mode, group_by, title, file_globs, rules
+
+
+def _render_sarif_one(
+    findings_path: Path,
+    *,
+    out_path: Path,
+    path_prefix: str | None,
+) -> tuple[bool, str]:
+    from report_renderer.sarif.errors import SarifExportError
+    from report_renderer.sarif.load import load_scan_results_for_sarif
+    from report_renderer.sarif.publish import write_sarif_document
+    from report_renderer.sarif.uri import validate_path_prefix
+
+    try:
+        validate_path_prefix(path_prefix)
+        results = load_scan_results_for_sarif(findings_path)
+        written = write_sarif_document(
+            results,
+            out_path,
+            path_prefix=path_prefix,
+            input_path=findings_path,
+        )
+    except SarifExportError as exc:
+        # Controlled message; do not interpolate untrusted report content.
+        return False, f"sarif export failed ({exc})"
+    except Exception as exc:  # noqa: BLE001
+        return False, f"sarif export failed ({type(exc).__name__})"
+    return True, str(written)
+
+
 def _render_one(
     findings_path: Path,
     *,
@@ -126,7 +217,15 @@ def _render_one(
     group_by: str,
     title: str,
     finding_index: int | None = None,
+    path_prefix: str | None = None,
 ) -> tuple[bool, str]:
+    if fmt == "sarif":
+        if out_path is None:
+            return False, "sarif requires --out (or the default .sarif path)"
+        return _render_sarif_one(
+            findings_path, out_path=out_path, path_prefix=path_prefix
+        )
+
     try:
         doc = load_scan_document(str(findings_path))
         norm = normalize_findings(doc.findings, strict=strict)
@@ -181,6 +280,9 @@ def _render_one(
         out_path.write_text(payload + "\n", encoding="utf-8")
         return True, str(out_path)
 
+    if fmt != "html":
+        return False, f"unsupported format: {fmt}"
+
     html = render_html(
         findings,
         title=title,
@@ -212,6 +314,13 @@ def _run_batch(args: argparse.Namespace, batch_run_dir: Path) -> int:
     from tacs.core.status_logger import StatusLogger
 
     log = get_logger("tacs.batch_render_reports")
+
+    if args.format == "sarif":
+        raise SystemExit(
+            "error: --format sarif supports single-report rendering only "
+            "(batch-directory SARIF export is not available in this MVP)"
+        )
+    _reject_nonsarif_path_prefix(args)
 
     if args.out is not None:
         raise SystemExit("error: --out is only valid for a single findings JSON")
@@ -253,19 +362,20 @@ def _run_batch(args: argparse.Namespace, batch_run_dir: Path) -> int:
         else:
             target = out_dir / f"{repo_key}.txt"
 
+        sort_mode, group_by, title, file_globs, rules = _text_html_defaults(args)
         ok, msg = _render_one(
             findings,
             fmt=args.format,
             out_path=target,
             only=args.only,
             min_confidence=args.min_confidence,
-            file_globs=args.file_glob,
-            rules=args.rule,
-            sort_mode=args.sort,
-            strict=args.strict,
-            list_mode=args.list,
-            group_by=args.group_by,
-            title=args.title,
+            file_globs=file_globs,
+            rules=rules,
+            sort_mode=sort_mode,
+            strict=bool(args.strict),
+            list_mode=bool(args.list),
+            group_by=group_by,
+            title=title,
         )
         if ok:
             rendered.append({"repo_key": repo_key, "output": display_local_path(msg)})
@@ -300,20 +410,37 @@ def _run_single(args: argparse.Namespace, findings_path: Path) -> int:
 
     log = get_logger("tacs.batch_render_reports")
 
-    if args.out_dir is not None:
+    _reject_nonsarif_path_prefix(args)
+
+    if args.format == "sarif":
+        _reject_sarif_incompatible_options(args)
+    elif args.out_dir is not None:
         raise SystemExit("error: --out-dir is only valid for a batch run directory")
+
     if args.format == "html" and args.finding is not None:
         raise SystemExit("error: --finding is only valid with --format text")
     if args.format == "html" and args.list:
         raise SystemExit("error: --list is only valid with --format text")
     if args.open and args.format != "html":
         raise SystemExit("error: --open is only valid with --format html")
+    # Baseline accepts --group-by / --title with text (ignored by the text
+    # renderer). Do not reject them here; SARIF still rejects them via
+    # _reject_sarif_incompatible_options.
+
+    sort_mode, group_by, title, file_globs, rules = _text_html_defaults(args)
 
     out_path: Path | None = None
     if args.out is not None:
-        out_path = Path(args.out).expanduser().resolve()
+        if args.format == "sarif":
+            out_path = _sarif_destination_path(args.out)
+        else:
+            out_path = Path(args.out).expanduser().resolve()
     elif args.format == "html":
         out_path = findings_path.with_name(f"{findings_path.stem}_report.html")
+    elif args.format == "sarif":
+        # Default beside the (already resolved) input; preserve basename for
+        # symlink rejection if that default path is a link.
+        out_path = findings_path.parent / f"{findings_path.stem}.sarif"
 
     log.info("Rendering single findings file: %s", findings_path)
     ok, msg = _render_one(
@@ -322,19 +449,20 @@ def _run_single(args: argparse.Namespace, findings_path: Path) -> int:
         out_path=out_path,
         only=args.only,
         min_confidence=args.min_confidence,
-        file_globs=args.file_glob,
-        rules=args.rule,
-        sort_mode=args.sort,
-        strict=args.strict,
-        list_mode=args.list,
-        group_by=args.group_by,
-        title=args.title,
+        file_globs=file_globs,
+        rules=rules,
+        sort_mode=sort_mode,
+        strict=bool(args.strict),
+        list_mode=bool(args.list),
+        group_by=group_by,
+        title=title,
         finding_index=args.finding,
+        path_prefix=getattr(args, "sarif_path_prefix", None),
     )
     if not ok:
         raise SystemExit(f"error: {msg}")
 
-    if args.format == "text" and out_path is None:
+    if args.format == "text" and args.out is None:
         # Primary machine-oriented report on stdout.
         print(msg)
         return 0
@@ -349,9 +477,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="tacs render",
         description=(
-            "Render scanner findings as text or HTML. "
+            "Render scanner findings as text, HTML, or SARIF. "
             "Accepts a findings JSON file or a batch run directory "
-            "(e.g. results/batches/<run_id>)."
+            "(e.g. results/batches/<run_id>). SARIF supports single-report "
+            "schema 1.3 input only."
         ),
     )
     parser.add_argument(
@@ -363,20 +492,50 @@ def build_parser() -> argparse.ArgumentParser:
         "--batch-run-dir",
         help="Deprecated alias for a batch run directory (prefer the positional path)",
     )
-    parser.add_argument("--format", required=True, choices=["text", "html"], help="Output format")
+    parser.add_argument(
+        "--format",
+        required=True,
+        choices=["text", "html", "sarif"],
+        help="Output format",
+    )
     parser.add_argument(
         "--out",
-        help="Single-file mode: output path (text optional; HTML defaults beside the findings file)",
+        help=(
+            "Single-file mode: output path (text optional; HTML defaults to "
+            "<stem>_report.html; SARIF defaults to <stem>.sarif beside the input)"
+        ),
     )
     parser.add_argument(
         "--out-dir",
         help="Batch mode: output directory (default: <batch-run-dir>/reports/<format>)",
     )
+    parser.add_argument(
+        "--sarif-path-prefix",
+        help=(
+            "SARIF only: optional repository-relative path identifying the scan "
+            "root within the consumer repository (prepended to candidate file paths)"
+        ),
+    )
     parser.add_argument("--only", choices=["yes", "no", "abstain"], help="Filter issue class")
     parser.add_argument("--min-confidence", type=float, help="Minimum confidence [0.0, 1.0]")
-    parser.add_argument("--file-glob", action="append", default=[], help="File path glob filter (repeatable)")
-    parser.add_argument("--rule", action="append", default=[], help="Rule ID filter (repeatable)")
-    parser.add_argument("--sort", choices=["file", "line", "risk", "confidence"], default="file")
+    parser.add_argument(
+        "--file-glob",
+        action="append",
+        default=None,
+        help="File path glob filter (repeatable)",
+    )
+    parser.add_argument(
+        "--rule",
+        action="append",
+        default=None,
+        help="Rule ID filter (repeatable)",
+    )
+    parser.add_argument(
+        "--sort",
+        choices=["file", "line", "risk", "confidence"],
+        default=None,
+        help="Sorting mode for text/HTML (default: file)",
+    )
     parser.add_argument("--strict", action="store_true", help="Fail on malformed finding entries")
     parser.add_argument("--list", action="store_true", help="Text mode: compact list")
     parser.add_argument(
@@ -384,8 +543,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         help="Single-file text mode: show one finding by 1-based index",
     )
-    parser.add_argument("--group-by", choices=["file", "rule", "none"], default="file", help="HTML grouping")
-    parser.add_argument("--title", default="Y2038 Scan Report", help="HTML title")
+    parser.add_argument(
+        "--group-by",
+        choices=["file", "rule", "none"],
+        default=None,
+        help="HTML grouping (default: file)",
+    )
+    parser.add_argument("--title", default=None, help="HTML title (default: Y2038 Scan Report)")
     parser.add_argument(
         "--open",
         action="store_true",

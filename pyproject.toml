@@ -58,7 +58,7 @@ exclude = ["*.tests", "*.tests.*"]
 [tool.setuptools.package-data]
 tacs = ["rules/*.json", "python/*.py", "fixtures/**/*"]
 envui = ["schemas/*.json", "examples/*.json"]
-report_renderer = ["fixtures/*.json"]
+report_renderer = ["fixtures/*.json", "sarif/schema/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "src/report_renderer/tests"]
