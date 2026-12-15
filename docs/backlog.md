@@ -42,10 +42,18 @@ When you pick up an item, remove or rewrite it here so the list stays accurate.
 
 ## Reporting and integrations
 
-- [ ] Add SARIF export
+- [x] Initial single-report SARIF 2.1.0 renderer for canonical schema 1.3
+  reports (`tacs render --format sarif`), subject to merge of the SARIF MVP
+  branch. Candidate-oriented export, uniform `note` severity, offline OASIS
+  schema validation, and atomic publication are in scope for that renderer.
+  Issue **#30** is **not** complete: hosted GitHub code-scanning ingestion and
+  remaining #30 acceptance criteria remain open.
+- [ ] Hosted GitHub code-scanning integration and remaining issue #30
+  acceptance criteria (upload/ingestion validation, consumer interoperability
+  checks beyond offline OASIS schema validation)
+- [ ] Supported reusable GitHub Action under issue #31
 - [ ] Improve machine-readable finding taxonomy
 - [ ] Improve HTML report filtering/grouping
-- [ ] Consider GitHub/CI scanning integration
 - [ ] Clarify reporting distinctions among confirmed issue, candidate, abstain, and contextual concern
 
 ## Performance and batch operation

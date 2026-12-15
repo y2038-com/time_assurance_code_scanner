@@ -6,8 +6,10 @@ Ubuntu runner with the LLM disabled and publishes the canonical JSON report as a
 workflow artifact.
 
 This is an internal pilot of CI integration, not a supported reusable GitHub
-Action. SARIF output (issue #30) and a supported GitHub Action (issue #31) are
-separate future work; SARIF is still planned to come first.
+Action. Local SARIF export from a canonical schema 1.3 report is available via
+`tacs render --format sarif` (issue #30 MVP renderer; hosted ingestion still
+open under #30); GitHub code-scanning upload and a
+supported GitHub Action (issue #31) remain separate future work.
 
 To run TACS from a different repository's workflow, see
 [Using TACS from another repository](#using-tacs-from-another-repository).
@@ -370,6 +372,7 @@ does not establish that the code is free of time rollover risks.
 ### Future work
 
 [SARIF export (issue #30)](https://github.com/y2038-com/time_assurance_code_scanner/issues/30)
+(local `tacs render --format sarif` MVP; GitHub upload not yet)
 and a
 [supported reusable GitHub Action (issue #31)](https://github.com/y2038-com/time_assurance_code_scanner/issues/31)
 are separate future work. Neither exists today, and the demonstration does not

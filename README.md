@@ -25,7 +25,7 @@ load and render. See [CHANGELOG.md](CHANGELOG.md).
 |---------|---------|
 | `tacs scan` | Scan one local source tree |
 | `tacs repos` | Batch-scan git repos from a JSONL list |
-| `tacs render` | Render public scan JSON (or a batch run) to text/HTML |
+| `tacs render` | Render public scan JSON to text/HTML, or schema 1.3 reports to SARIF 2.1.0 |
 | `tacs detect` | **Experimental** guess among the 8 ABI/`time_t` configs |
 
 **Default LLM mode for a first run:** `--llm none` (deterministic candidate discovery on the bundled `tests/patterns` tree; no API key). External LLMs are **opt-in** via `--llm` or `TACS_LLM_PROVIDER`.
@@ -131,7 +131,7 @@ for the approach and TACS's own internal CI pilot.
 | `src/tacs/` | Core engine + CLI (`scan`, `repos`, `render`) |
 | `src/config_detector/` | Experimental build-system config detection |
 | `src/envui/` | Environment config schema + wizard helpers |
-| `src/report_renderer/` | Text/HTML report rendering |
+| `src/report_renderer/` | Text/HTML/SARIF report rendering |
 | `configs/` | Example rules / env configs |
 | `tests/patterns/` | Bundled example C patterns for local smoke scans |
 | `tests/` | Unit and pattern tests |
@@ -151,7 +151,7 @@ for the approach and TACS's own internal CI pilot.
 | [docs/usage/CONFIG_DETECTOR_USAGE.md](docs/usage/CONFIG_DETECTOR_USAGE.md) | Current | Experimental `tacs detect` |
 | [docs/usage/CI_DETERMINISTIC_SCAN.md](docs/usage/CI_DETERMINISTIC_SCAN.md) | Current | Deterministic GitHub Actions scanning: internal pilot and use from another repository |
 | [docs/config_detector.md](docs/config_detector.md) | Current | Detector design notes |
-| [docs/report_renderer.md](docs/report_renderer.md) | Current | Text/HTML rendering |
+| [docs/report_renderer.md](docs/report_renderer.md) | Current | Text/HTML/SARIF rendering |
 | [docs/prd/Scanning-Workflow.md](docs/prd/Scanning-Workflow.md) | Design-era | Original TACS scanner workflow design (not CLI source of truth) |
 | [docs/README.md](docs/README.md) | Current | Docs index |
 | [docs/release_checklist.md](docs/release_checklist.md) | Current | Maintainer release / GitHub metadata checklist |

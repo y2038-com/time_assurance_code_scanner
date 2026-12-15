@@ -11,6 +11,20 @@ currently **1.3**.
 
 ## Unreleased
 
+- Add SARIF 2.1.0 export for canonical schema **1.3** reports (issue #30 MVP
+  renderer). `tacs render findings.json --format sarif --out findings.sarif`
+  derives one SARIF result per deterministic candidate; exports all explicitly
+  linked assessments under `tacsAssessments`; uses catalog or synthetic
+  `TACS-DISC-*` rule ids; declares run `columnKind: unicodeCodePoints`; uses
+  JSON-array `tacs/v1` fingerprints; and supports optional
+  `--sarif-path-prefix`. Results use `level: note` without inventing
+  `security-severity` or CVSS. Source snippets are omitted. Raw-type input
+  validation, structural privacy checks, and OASIS schema validation are
+  strict; publication is atomic and rejects input/output path aliases
+  including hard links and destination symlinks. Batch-directory SARIF and
+  hosted GitHub code-scanning ingestion are not included (#30 remaining /
+  #31). Findings remain review candidates, not confirmed defects; a clean
+  scan does not establish rollover readiness. See `docs/report_renderer.md`.
 - Make canonical report publication fail closed (issue #66). `tacs scan` no
   longer drops candidate or assessment rows it cannot serialize, substitutes
   degraded finding rows, treats a missing collection as empty, or falls back to
