@@ -119,10 +119,12 @@ informational: review candidates do not fail the workflow, while installation,
 configuration, scan, validation, and artifact publication failures remain
 visible.
 
-This is ordinary artifact-based integration, not a supported reusable GitHub
-Action or GitHub code scanning integration. See
+The artifact workflow is ordinary GitHub Actions integration, not a supported
+reusable GitHub Action. The same demonstration repository also has a validated
+SARIF upload to GitHub code scanning. That upload is an example, not the
+reusable Action tracked in issue #31. See
 [docs/usage/CI_DETERMINISTIC_SCAN.md](docs/usage/CI_DETERMINISTIC_SCAN.md#using-tacs-from-another-repository)
-for the approach and TACS's own internal CI pilot.
+for both workflows and for TACS's own internal CI pilot.
 
 ## Layout
 
@@ -149,7 +151,7 @@ for the approach and TACS's own internal CI pilot.
 | [docs/env_config.md](docs/env_config.md) | Current | Environment / ABI configuration |
 | [docs/usage/RUNNING_FULL_PIPELINE.md](docs/usage/RUNNING_FULL_PIPELINE.md) | Current | Function-first vs legacy pipeline flags |
 | [docs/usage/CONFIG_DETECTOR_USAGE.md](docs/usage/CONFIG_DETECTOR_USAGE.md) | Current | Experimental `tacs detect` |
-| [docs/usage/CI_DETERMINISTIC_SCAN.md](docs/usage/CI_DETERMINISTIC_SCAN.md) | Current | Deterministic GitHub Actions scanning: internal pilot and use from another repository |
+| [docs/usage/CI_DETERMINISTIC_SCAN.md](docs/usage/CI_DETERMINISTIC_SCAN.md) | Current | Deterministic GitHub Actions scanning, including the validated code-scanning example |
 | [docs/config_detector.md](docs/config_detector.md) | Current | Detector design notes |
 | [docs/report_renderer.md](docs/report_renderer.md) | Current | Text/HTML/SARIF rendering |
 | [docs/prd/Scanning-Workflow.md](docs/prd/Scanning-Workflow.md) | Design-era | Original TACS scanner workflow design (not CLI source of truth) |

@@ -21,10 +21,21 @@ currently **1.3**.
   `security-severity` or CVSS. Source snippets are omitted. Raw-type input
   validation, structural privacy checks, and OASIS schema validation are
   strict; publication is atomic and rejects input/output path aliases
-  including hard links and destination symlinks. Batch-directory SARIF and
-  hosted GitHub code-scanning ingestion are not included (#30 remaining /
-  #31). Findings remain review candidates, not confirmed defects; a clean
-  scan does not establish rollover readiness. See `docs/report_renderer.md`.
+  including hard links and destination symlinks. Batch-directory SARIF is
+  not included. Findings remain review candidates, not confirmed defects; a
+  clean scan does not establish rollover readiness. See
+  `docs/report_renderer.md`.
+- Document a validated GitHub code-scanning example in the independent
+  [tacs-ci-demo](https://github.com/y2038-com/tacs-ci-demo) repository.
+  Demonstration `main` `e8afd5f709ea378bc220251270e8c46d6594cc4e` installs
+  TACS git revision `a617ac7bbc8d047f18c2c64c02c9ff744bf75300`. The package
+  version of that revision is still `0.2.0`; it is not a new PyPI release.
+  The example keeps canonical JSON authoritative, renders SARIF with
+  `tacs render --format sarif --sarif-path-prefix src`, and uploads from a
+  separate job under category `/tacs/deterministic/ilp32_signed_32bit`.
+  The first default-branch upload produced 14 results and 14 open alerts.
+  This is an integration example, not the supported reusable Action tracked
+  in issue #31. See `docs/usage/CI_DETERMINISTIC_SCAN.md`.
 - Make canonical report publication fail closed (issue #66). `tacs scan` no
   longer drops candidate or assessment rows it cannot serialize, substitutes
   degraded finding rows, treats a missing collection as empty, or falls back to
