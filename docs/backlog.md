@@ -43,14 +43,23 @@ When you pick up an item, remove or rewrite it here so the list stays accurate.
 ## Reporting and integrations
 
 - [x] Initial single-report SARIF 2.1.0 renderer for canonical schema 1.3
-  reports (`tacs render --format sarif`), subject to merge of the SARIF MVP
-  branch. Candidate-oriented export, uniform `note` severity, offline OASIS
-  schema validation, and atomic publication are in scope for that renderer.
-  Issue **#30** is **not** complete: hosted GitHub code-scanning ingestion and
-  remaining #30 acceptance criteria remain open.
-- [ ] Hosted GitHub code-scanning integration and remaining issue #30
-  acceptance criteria (upload/ingestion validation, consumer interoperability
-  checks beyond offline OASIS schema validation)
+  reports (`tacs render --format sarif`). Candidate-oriented export, uniform
+  `note` severity, offline OASIS schema validation, and atomic publication
+  shipped with the merged SARIF renderer.
+- [x] Hosted GitHub code-scanning pilot on
+  [tacs-ci-demo](https://github.com/y2038-com/tacs-ci-demo) `main`
+  `e8afd5f709ea378bc220251270e8c46d6594cc4e`, using TACS git revision
+  `a617ac7bbc8d047f18c2c64c02c9ff744bf75300` (package version still `0.2.0`).
+  Default-branch ingestion of the 14-candidate demonstration succeeded.
+  Feature-branch tests covered repeated upload, line movement, candidate
+  removal and restoration, a genuine zero-candidate upload, and a failed
+  configuration that did not publish an empty SARIF file. Those lifecycle
+  cases were not repeated on the default branch. Issue **#30** stays open
+  until its documentation PR is merged and the issue is closed. Optional
+  SARIF work that this pilot did not deliver remains open: batch-directory
+  export, legacy-schema SARIF, configurable severity mapping, candidate
+  filtering and function grouping, optional source snippets, and extra tool
+  version metadata.
 - [ ] Supported reusable GitHub Action under issue #31
 - [ ] Improve machine-readable finding taxonomy
 - [ ] Improve HTML report filtering/grouping

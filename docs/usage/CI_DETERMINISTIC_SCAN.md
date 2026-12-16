@@ -7,9 +7,10 @@ workflow artifact.
 
 This is an internal pilot of CI integration, not a supported reusable GitHub
 Action. Local SARIF export from a canonical schema 1.3 report is available via
-`tacs render --format sarif` (issue #30 MVP renderer; hosted ingestion still
-open under #30); GitHub code-scanning upload and a
-supported GitHub Action (issue #31) remain separate future work.
+`tacs render --format sarif`. A separate demonstration repository has a
+validated GitHub code-scanning upload; see
+[GitHub code-scanning example](#github-code-scanning-example). A supported
+reusable GitHub Action remains issue #31.
 
 To run TACS from a different repository's workflow, see
 [Using TACS from another repository](#using-tacs-from-another-repository).
@@ -240,9 +241,10 @@ and [README](https://github.com/y2038-com/tacs-ci-demo/blob/main/README.md)
 contain the complete implementation and the commands for reproducing it
 locally; this section summarizes the approach.
 
-The demonstration is an example of ordinary artifact-based GitHub Actions
-integration. It is not a supported reusable Action, a GitHub code scanning
-integration, or a check that fails on candidates. Its workflow:
+The artifact workflow is ordinary GitHub Actions integration. It is not a
+supported reusable Action, and review candidates do not fail the check. The
+same repository also contains a separate SARIF upload workflow, described
+below. The artifact workflow:
 
 1. Installs TACS with a normal `pip install` from a pinned full Git commit SHA,
    then checks the installed package's recorded source URL and commit.
@@ -369,11 +371,141 @@ performance.
 Findings are candidates for human review, not confirmed defects. A clean scan
 does not establish that the code is free of time rollover risks.
 
-### Future work
+## GitHub code-scanning example
 
-[SARIF export (issue #30)](https://github.com/y2038-com/time_assurance_code_scanner/issues/30)
-(local `tacs render --format sarif` MVP; GitHub upload not yet)
-and a
-[supported reusable GitHub Action (issue #31)](https://github.com/y2038-com/time_assurance_code_scanner/issues/31)
-are separate future work. Neither exists today, and the demonstration does not
-depend on them.
+[tacs-ci-demo](https://github.com/y2038-com/tacs-ci-demo) also uploads SARIF to
+GitHub code scanning. The validated tree is demonstration `main`
+[`e8afd5f709ea378bc220251270e8c46d6594cc4e`](https://github.com/y2038-com/tacs-ci-demo/commit/e8afd5f709ea378bc220251270e8c46d6594cc4e).
+The current workflow file is
+[`.github/workflows/tacs-sarif.yml`](https://github.com/y2038-com/tacs-ci-demo/blob/main/.github/workflows/tacs-sarif.yml);
+the copy validated below is
+[that file at the merge commit](https://github.com/y2038-com/tacs-ci-demo/blob/e8afd5f709ea378bc220251270e8c46d6594cc4e/.github/workflows/tacs-sarif.yml).
+
+The workflow installs TACS git revision
+[`a617ac7bbc8d047f18c2c64c02c9ff744bf75300`](https://github.com/y2038-com/time_assurance_code_scanner/commit/a617ac7bbc8d047f18c2c64c02c9ff744bf75300).
+`tacs version` on that revision still reports package `0.2.0`. That package
+version on PyPI does not contain this SARIF export. The artifact-only workflow
+in the same repository stays pinned to the earlier revision
+`9ca6e740eba5a07e1a9ca69678c919790584819a`.
+
+Rendering uses the public CLI. The canonical JSON report stays authoritative:
+
+```bash
+tacs render findings.json --format sarif --sarif-path-prefix src --out findings.sarif
+```
+
+`--sarif-path-prefix src` is required here because the scan root is the
+repository directory `src`. The renderer does not infer that prefix.
+
+### Jobs and permissions
+
+The scan job has `contents: read`. It installs the pinned revision, runs the
+demonstration helper tests, validates `.tacs/target.env_config.json`, scans
+with `--llm none`, renders SARIF, and publishes a four-file artifact:
+
+- `findings.json`
+- `env_config.json`
+- `provenance.json`
+- `findings.sarif`
+
+The upload job has `contents: read` and `security-events: write`. It checks
+out the scanned revision, verifies the transferred digests, and runs
+`github/codeql-action/upload-sarif` with category
+`/tacs/deterministic/ilp32_signed_32bit`. The artifact stores the SARIF
+document from before upload. The upload action may add
+`primaryLocationLineHash` to the submitted payload. That enriched document was
+not retrieved.
+
+Splitting the jobs keeps `security-events: write` off the scanner install and
+scan steps. The upload job still runs the demonstration's helper from the
+checked-out revision, so the split is not a boundary against workflow or
+helper code in a trusted same-repository change. No personal access token is
+used. Deterministic mode makes no LLM provider request and needs no LLM
+credential. Installing TACS and calling GitHub still use the network. The
+workflow does not sandbox the scanner off the network. Provider credential
+lookup while LLM analysis is disabled remains
+[issue #67](https://github.com/y2038-com/time_assurance_code_scanner/issues/67).
+
+The demonstration helper is specific to that repository. It is not a supported
+TACS API.
+
+### What GitHub accepted
+
+The merge of demonstration PR #4 pushed `e8afd5f` to `main` and ran
+[the SARIF workflow](https://github.com/y2038-com/tacs-ci-demo/actions/runs/49838553878).
+The retained SARIF SHA-256 is
+`f673c5e3ba9c40dfc869cd59a7e45019f0b02b9080d61b7f363a910c70692c68`.
+The report is schema 1.3, provider and model `none`, analysis status
+`not_requested`, configuration `ilp32_signed_32bit`: 7 files, 164 lines, 14
+candidates (13 high-risk-rule, 1 medium-risk-rule), 6 functions containing
+candidates, 6 compatibility findings, 0 assessments, and 14 SARIF results.
+GitHub analysis `2416716740` is on `refs/heads/main` at `e8afd5f`, tool `TACS`,
+the category above, and `results_count` 14. Alerts 1–14 are open on `main` at
+that commit. The arithmetic candidate is alert 7,
+`TACS-DISC-arithmetic_scanner` at `src/session.c:14`. The narrowing cast is
+alert 8, `TACS-DISC-time_t_cast` at `src/session.c:21`. Both messages include
+"Findings are candidates for human review, not confirmed defects." and
+"LLM analysis was not requested." API `security_severity_level` is null.
+`end_column` is 0.
+
+Results use SARIF level `note`. Catalog candidates keep `TACS-RULE-*`.
+Candidates without a catalog rule use `TACS-DISC-<discovery_method>`. The
+`tacs/v1` fingerprint is present in the pre-upload file. GitHub's alert
+matching on the feature branch did not follow `tacs/v1` alone. Do not treat
+`tacs/v1` as GitHub's deduplication key.
+
+### Triggers and trust
+
+The workflow runs on pushes to `main`, on same-repository pull requests
+targeting `main` that are not from Dependabot, and on `workflow_dispatch`.
+It uses `pull_request`, not `pull_request_target`. Fork pull requests are
+skipped. A failed scan does not upload. For pull requests, GitHub checks out
+a synthetic merge commit. Provenance records that scanned revision separately
+from the pull request head. They are not interchangeable.
+
+A same-repository pull request on the pilot branch uploaded 14 results to
+`refs/pull/4/merge`. The pull request diff did not include the reported source
+lines, and GitHub produced no inline annotations. Missing annotations on
+unchanged lines are not a SARIF defect.
+
+Findings are candidates for human review, not confirmed defects.
+A clean scan does not establish that the code is free of time rollover risks.
+An alert is not a confirmed time rollover defect. This example does not show
+that every TACS result becomes a distinct alert in every repository.
+
+### Behavior observed on the feature branch
+
+These cases ran on `feature-sarif-code-scanning-pilot` before merge. They were
+not repeated on `main`.
+
+- An identical second upload created another analysis and did not add a
+  duplicate of alerts 1–14.
+- Inserting comments that moved later candidates by two lines kept some alert
+  numbers and updated their lines. Two results whose own line text did not
+  change were marked fixed and replaced by new alert numbers. Restoring the
+  file reopened the original numbers. Alert numbers are not stable across
+  arbitrary edits. The upload action's rolling line hash is a consistent
+  explanation; the enriched fingerprint values were not downloaded.
+- Replacing the narrowing-cast expression removed two candidates. The
+  corresponding feature-branch alerts were fixed, then reopened with the same
+  numbers when the expression returned.
+- A real one-file scan with zero candidates uploaded one run and an empty
+  `results` array. GitHub reported the earlier feature-branch alerts fixed.
+  Restoring the original sources reopened alerts 1–14.
+- An invalid `hardware_model` failed configuration validation. The scan,
+  SARIF render, artifact, and upload did not run. Existing alerts stayed.
+
+Alerts 15 and 16 are historical fixed identities from the line-movement test
+on the feature branch. They are not open default-branch alerts.
+
+The canonical report in the artifact contains source snippets. SARIF export
+omits snippets, function bodies, and prompts. Public workflow artifacts are
+public. Private repositories should restrict artifact readers.
+
+### Still separate
+
+[Issue #31](https://github.com/y2038-com/time_assurance_code_scanner/issues/31)
+is the supported reusable GitHub Action. This demonstration is not that
+Action. Batch SARIF rendering, legacy-schema SARIF, configurable severity,
+candidate filtering, function grouping, and optional snippet inclusion were
+not part of the pilot.

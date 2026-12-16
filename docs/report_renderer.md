@@ -144,9 +144,13 @@ When `--out` is omitted, SARIF writes `<stem>.sarif` beside the input file
 - Fingerprints use property `tacs/v1`: SHA-256 of a UTF-8 JSON array preimage
   `[version, artifactUri, ruleId, discoveryMethod, symbol, line, candidateId]`
   with compact separators. Assessment content is excluded. Line movement
-  changes fingerprints. `primaryLocationLineHash` is never emitted. Do not
-  assume GitHub uses the TACS fingerprint for alert deduplication; hosted
-  GitHub ingestion has not been validated yet.
+  changes fingerprints. `primaryLocationLineHash` is never emitted by TACS.
+  The GitHub upload action may add that property when it submits the file.
+  Hosted uploads in the tacs-ci-demo pilot did not follow `tacs/v1` alone:
+  some alert numbers stayed while `tacs/v1` changed, and some changed while
+  `tacs/v1` stayed the same. Do not treat `tacs/v1` as GitHub's matching key.
+  The enriched payload was not retrieved. See
+  [the code-scanning example](usage/CI_DETERMINISTIC_SCAN.md#github-code-scanning-example).
 - Input validation checks exact raw JSON types before model construction
   (rejecting string/bool/float integers and string/bool confidence), summary
   consistency against raw counts, duplicate assessment references, and safe
