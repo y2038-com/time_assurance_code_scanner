@@ -11,6 +11,21 @@ currently **1.3**.
 
 ## Unreleased
 
+- Align `tacs scan --env-config` validation with the published environment
+  schema (issue #75). A supplied configuration must include the schema's
+  required fields and canonical enumeration values. Integral widths `32.0` and
+  `64.0` are stored as integers. Mitigation for ILP32 signed 32-bit `time_t`
+  with unavailable or unknown time64 support is required from those facts,
+  including when `scenario_hint` is omitted or contradictory. A supplied
+  `config_id` must match the identity derived from the ABI fields. Invalid
+  configurations fail before analysis and do not write findings. Omitting
+  `--env-config` remains valid. Configurations previously accepted with only
+  the three ABI fields are no longer accepted. `--config-id` is not part of
+  this change. An explicitly supplied empty object is invalid. Hint matching
+  requires the complete string. `c_library_other_text` must be nonblank when
+  `c_library` is `other`. Non-finite numbers are rejected throughout the
+  document. Diagnostics name the field and rule without repeating supplied
+  values.
 - Add SARIF 2.1.0 export for canonical schema **1.3** reports (issue #30 MVP
   renderer). `tacs render findings.json --format sarif --out findings.sarif`
   derives one SARIF result per deterministic candidate; exports all explicitly

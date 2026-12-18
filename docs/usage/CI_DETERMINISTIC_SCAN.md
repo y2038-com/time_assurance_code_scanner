@@ -280,10 +280,12 @@ RULES="$(python -c 'import importlib.resources as r; print(r.files("tacs") / "ru
 ```
 
 The environment schema is shipped the same way, as
-`envui/schemas/environment.schema.json`. `tacs scan --env-config` does not
-currently apply every constraint in that schema, so the demonstration validates
-its configuration against the packaged schema with `jsonschema` (a TACS
-dependency) before scanning, and stops if validation fails.
+`envui/schemas/environment.schema.json`. `tacs scan --env-config` validates a
+supplied file against that schema and the semantic environment contract before
+analysis begins. The demonstration still validates its configuration against the
+packaged schema with `jsonschema` before scanning, and stops if validation fails.
+That external check is defense in depth, not a substitute for scanner
+validation. See [Environment configuration](../env_config.md).
 
 The scan itself uses explicit settings:
 

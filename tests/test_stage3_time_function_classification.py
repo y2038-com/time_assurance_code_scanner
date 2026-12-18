@@ -34,6 +34,13 @@ LP64 = {
     "hardware_model": "LP64",
     "time_t_size_bits": 64,
     "time_t_signed": "signed",
+    "time64_functions_available": None,
+    "d_time_bits_supported": None,
+    "d_time_bits_setting": "unknown",
+    "c_library": "other",
+    "c_library_other_text": "unspecified test target",
+    "scenario_hint": "LP64-64bit-N/A",
+    "mitigation_path": None,
 }
 
 CURRENT_TIME_SYMBOL = "time"  # category: Current Time; returns time_t

@@ -288,6 +288,8 @@ PARITY_CASES: list[tuple[str, dict[str, Any], bool]] = [
             time64_functions_available=True,
             d_time_bits_supported=True,
             d_time_bits_setting="64",
+            scenario_hint="ILP32-32bit-signed-time64_yes",
+            mitigation_path=None,
         ),
         True,
     ),
@@ -349,12 +351,19 @@ PARITY_CASES: list[tuple[str, dict[str, Any], bool]] = [
         True,
     ),
     ("c_library other with empty text", _valid_config(c_library="other", c_library_other_text=""), False),
+    ("c_library other with whitespace text", _valid_config(c_library="other", c_library_other_text="   "), False),
     ("c_library other without text", _valid_config(c_library="other"), False),
     ("c_library outside the enum", _valid_config(c_library="embedded C library"), False),
     # scenario_hint and mitigation_path
     (
         "risky hint with mitigation",
-        _valid_config(scenario_hint="ILP32-32bit-signed-time64_no", mitigation_path="stay_and_patch"),
+        _valid_config(
+            time64_functions_available=False,
+            d_time_bits_supported=False,
+            d_time_bits_setting="not_available",
+            scenario_hint="ILP32-32bit-signed-time64_no",
+            mitigation_path="stay_and_patch",
+        ),
         True,
     ),
     (
@@ -388,6 +397,7 @@ PARITY_CASES: list[tuple[str, dict[str, Any], bool]] = [
         True,
     ),
     ("malformed hint", _valid_config(scenario_hint="ILP32-32bit-signed-time64_maybe"), False),
+    ("hint with trailing newline", _valid_config(scenario_hint="ILP32-32bit-signed-time64_unknown\n"), False),
     ("mitigation outside the enum", _valid_config(mitigation_path="rewrite_in_rust"), False),
     # Core ABI fields
     ("hardware_model outside the enum", _valid_config(hardware_model="ilp32"), False),
@@ -465,7 +475,8 @@ def test_valid_toolchain_flags_are_untouched(envui_validator) -> None:
 def test_a_malformed_string_flag_keeps_its_original_error(envui_validator) -> None:
     _, errors = envui_validator.validate(_valid_config(toolchain_flags=["_TIME_BITS=64"]))
 
-    assert any("Invalid toolchain flag format: '_TIME_BITS=64'" in error for error in errors)
+    assert any("Invalid toolchain flag format" in error for error in errors)
+    assert all("_TIME_BITS=64" not in error for error in errors)
 
 
 @pytest.mark.parametrize(
@@ -483,13 +494,32 @@ def test_a_malformed_string_flag_keeps_its_original_error(envui_validator) -> No
 def test_mitigation_rule_reads_hints_the_way_the_schema_does(
     schema: dict[str, Any], hint: str, required: bool
 ) -> None:
-    """One question, asked as a prefix in Python and as a pattern in the schema."""
+    """Hint prefixes remain a descriptive label.
+
+    Mitigation itself is decided from the ABI fields. This fixture is an ILP32
+    signed 32-bit config with unknown time64 availability, so a null mitigation
+    is rejected even when the supplied hint would not have required one.
+    """
     assert requires_mitigation_path(hint) is required
 
     without_mitigation = _valid_config(scenario_hint=hint, mitigation_path=None)
-    assert _schema_accepts(schema, without_mitigation) is not required
+    assert _schema_accepts(schema, without_mitigation) is False
 
 
 def test_a_missing_hint_asks_for_no_mitigation() -> None:
     assert requires_mitigation_path("") is False
     assert requires_mitigation_path(None) is False
+
+
+def test_omitted_hint_does_not_waive_mitigation(schema: dict[str, Any]) -> None:
+    config = _valid_config(mitigation_path=None)
+    del config["scenario_hint"]
+    assert not _schema_accepts(schema, config)
+
+
+def test_contradictory_hint_does_not_waive_mitigation(schema: dict[str, Any]) -> None:
+    config = _valid_config(
+        scenario_hint="LP64-64bit-N/A",
+        mitigation_path=None,
+    )
+    assert not _schema_accepts(schema, config)
