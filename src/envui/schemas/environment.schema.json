@@ -68,7 +68,7 @@
     },
     "scenario_hint": {
       "type": "string",
-      "pattern": "^(ILP32|LP64)-(32|64)bit(-(signed|unsigned))?(-time64_(yes|no|unknown))?(-(N/A|_TIME_BITS_(32|64|not_set|unknown)))?$",
+      "pattern": "^(ILP32|LP64)-(32|64)bit(-(signed|unsigned))?(-time64_(yes|no|unknown))?(-(N/A|_TIME_BITS_(32|64|not_set|unknown)))?(?![\\s\\S])",
       "description": "Derived scenario hint, composed as <hardware_model>-<time_t bits>bit[-<signedness>][-time64_<yes|no|unknown>][-<N/A|_TIME_BITS_<setting>>]. A pattern rather than an enum, because the hint is mechanically assembled from those dimensions and a hand-maintained list of the products drifts from the code that composes them. The time64_unknown form carries through an unknown time64_functions_available rather than reading it as no."
     },
     "mitigation_path": {
@@ -127,23 +127,29 @@
       "then": {
         "required": ["c_library_other_text"],
         "properties": {
-          "c_library_other_text": { "minLength": 1 }
+          "c_library_other_text": { "minLength": 1, "pattern": "\\S" }
         }
       }
     },
     {
       "if": {
-        "required": ["scenario_hint"],
+        "required": [
+          "hardware_model",
+          "time_t_size_bits",
+          "time_t_signed",
+          "time64_functions_available"
+        ],
         "properties": {
-          "scenario_hint": {
-            "pattern": "^ILP32-32bit-signed-time64_(no|unknown)(-.*)?$"
-          }
+          "hardware_model": { "const": "ILP32" },
+          "time_t_size_bits": { "const": 32 },
+          "time_t_signed": { "const": "signed" },
+          "time64_functions_available": { "enum": [false, null] }
         }
       },
       "then": {
         "required": ["mitigation_path"],
         "properties": {
-          "mitigation_path": { "not": { "const": null } }
+          "mitigation_path": { "enum": ["upgrade_env", "stay_and_patch"] }
         }
       }
     }

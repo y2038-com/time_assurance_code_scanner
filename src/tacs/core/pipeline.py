@@ -148,18 +148,29 @@ class ScanningPipeline:
         # Load environment configuration
         self.environment_config = self._load_environment_config()
         
-        # Validate and normalize config. A config the caller asked for and that
-        # describes no recognized target is an error, not a warning to scroll past.
-        if self.environment_config:
-            from tacs.core.config_validator import ConfigValidator
-            is_valid, config_id, error = ConfigValidator.validate_config(self.environment_config)
-            if not is_valid or not config_id:
+        # Validate before analysis components or provider clients are created.
+        # A supplied config must satisfy the published environment schema and
+        # the semantic checks the schema cannot express. Rejection happens here
+        # so an invalid target cannot reach discovery, I/O analysis, or an LLM.
+        # An omitted path leaves the configuration unset. An explicitly supplied
+        # file is validated even when its JSON object is empty.
+        if self.environment_config is not None:
+            from tacs.core.env_config_validation import (
+                EnvironmentConfigValidationError,
+                prepare_environment_config,
+            )
+            try:
+                self.environment_config = prepare_environment_config(
+                    self.environment_config
+                )
+            except EnvironmentConfigValidationError as exc:
                 raise EnvironmentConfigError(
                     f"Environment config {self.environment_config_path} is invalid: "
-                    f"{error or 'unrecognized target environment'}"
-                )
-            self.environment_config['config_id'] = config_id
-            StatusLogger.timestamped_print(f"Validated config: {config_id}")
+                    f"{exc}"
+                ) from exc
+            StatusLogger.timestamped_print(
+                f"Validated config: {self.environment_config['config_id']}"
+            )
         
         # Scan root, set by scan(). Persisted source identifiers and diagnostics are
         # named relative to it so they do not carry the host filesystem layout.
@@ -299,22 +310,14 @@ class ScanningPipeline:
             return None
 
         path = self.environment_config_path
+        from tacs.core.env_config_validation import (
+            EnvironmentConfigValidationError,
+            load_environment_config_file,
+        )
         try:
-            with open(path, 'r', encoding='utf-8') as f:
-                config = json.load(f)
-        except OSError as e:
-            raise EnvironmentConfigError(f"Cannot read environment config {path}: {e}") from e
-        except json.JSONDecodeError as e:
-            raise EnvironmentConfigError(
-                f"Environment config {path} is not valid JSON: {e}"
-            ) from e
-
-        if not isinstance(config, dict):
-            raise EnvironmentConfigError(
-                f"Environment config {path} must hold a JSON object, "
-                f"found {type(config).__name__}"
-            )
-        return config
+            return load_environment_config_file(path)
+        except EnvironmentConfigValidationError as exc:
+            raise EnvironmentConfigError(str(exc)) from exc
     
     def _collect_token_stats(self) -> Optional[Dict[str, Any]]:
         """Collect token usage statistics from LLM clients."""

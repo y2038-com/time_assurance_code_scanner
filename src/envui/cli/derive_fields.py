@@ -73,8 +73,12 @@ class FieldDeriver:
         # never established time64 availability is not labelled as lacking it.
         suffix = time64_suffix(config.get('time64_functions_available'))
         
-        # LP64 cases
+        # LP64 with a 64-bit time_t keeps the historical N/A hint. A 32-bit
+        # time_t on LP64 must name that width: LP64-64bit-N/A would contradict
+        # the ABI fields under the environment validation contract.
         if hardware_model == 'LP64':
+            if time_t_size_bits == 32 and time_t_signed in ('signed', 'unsigned'):
+                return f'LP64-32bit-{time_t_signed}-time64_{suffix}'
             return 'LP64-64bit-N/A'
         
         # ILP32 cases

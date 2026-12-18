@@ -70,7 +70,11 @@ and no `time_t` width implies `_TIME_BITS` support. `false` and `"not_available"
 are claims that a feature is absent; write them only when you know. When you do
 not, write `null` and `"unknown"` — a scan reasons differently about a feature
 that is missing than about one nobody checked, and the LLM prompt says which it
-is. Omitting a capability field is read the same way as `null`.
+is. A supplied configuration must include both capability fields. Write `null`
+for `time64_functions_available` or `d_time_bits_supported`, and `"unknown"` for
+`d_time_bits_setting`, when the evidence does not establish the capability.
+Omitting those required keys makes the supplied file invalid. A `null` capability
+is an unknown, not an assertion that the feature is absent.
 
 #### `c_library`
 - **Type**: `enum("glibc", "newlib", "picolibc", "musl", "minimal", "libstdc++", "other")`
@@ -88,8 +92,8 @@ is. Omitting a capability field is read the same way as `null`.
 - **Examples**: `"Zephyr 3.7"`, `"Linux 5.4"`, `"FreeRTOS 10.0"`
 
 #### `c_library_other_text`
-- **Type**: `string`
-- **Description**: Description when `c_library="other"`
+- **Type**: `string`. When `c_library` is `other`, the value must contain at least one non-whitespace character.
+- **Description**: Description when `c_library="other"`. Whitespace-only text is not a description.
 - **Examples**: `"Custom embedded C library"`
 
 #### `toolchain_flags`
@@ -106,7 +110,7 @@ is. Omitting a capability field is read the same way as `null`.
 
 #### `scenario_hint`
 - **Type**: `string` matching
-  `^(ILP32|LP64)-(32|64)bit(-(signed|unsigned))?(-time64_(yes|no|unknown))?(-(N/A|_TIME_BITS_(32|64|not_set|unknown)))?$`
+  `^(ILP32|LP64)-(32|64)bit(-(signed|unsigned))?(-time64_(yes|no|unknown))?(-(N/A|_TIME_BITS_(32|64|not_set|unknown)))?(?![\s\S])`
 - **Description**: Automatically derived scenario identifier, composed left to
   right from the dimensions the config already carries:
   `<hardware_model>-<time_t bits>bit[-<signedness>][-time64_<yes|no|unknown>][-<N/A|_TIME_BITS_<setting>>]`.
@@ -133,16 +137,60 @@ The hint is a label. Scan logic reads the structured ABI fields
   - `"stay_and_patch"`: Stay with 32-bit time_t but patch code
   - `null`: No mitigation required
 
+## Validation contract
+
+A supplied `--env-config` file must be a complete environment configuration.
+It must contain every field required by the published schema
+`envui/schemas/environment.schema.json`:
+
+- `hardware_model`: exactly `ILP32` or `LP64`
+- `time_t_size_bits`: `32` or `64`. The integral JSON numbers `32.0` and `64.0`
+  are accepted and stored as integers. Strings, booleans, and fractional widths
+  are rejected.
+- `time_t_signed`: exactly `signed` or `unsigned`
+- `time64_functions_available`, `d_time_bits_supported`, `d_time_bits_setting`
+- `c_library`
+
+`tacs scan` applies that schema and the semantic checks below before source
+analysis or any provider client is created. Schema-only validation does not
+replace those semantic checks. An external consumer may still validate the
+packaged schema before invoking the scanner; that remains defense in depth.
+
+Omitting `--env-config` is different from supplying an invalid file. Omission
+scans with no declared environment. An explicitly supplied file is validated
+even when it contains an empty object, JSON `null`, or another non-object
+document. An invalid supplied file fails the scan, writes no findings, and does
+not fall back to a default target. Non-finite numbers are rejected anywhere in
+the document, including additional properties.
+
+Enumeration values are not case-normalized. `ilp32` and `Unsigned` are rejected.
+Analysis therefore never receives a noncanonical ABI or signedness spelling.
+
+`config_id` is derived from the validated ABI fields. A caller may omit it. If a
+caller supplies a `config_id`, it must be the matching derived identity. Null,
+an empty string, a non-string, an unsupported id, and a conflicting profile id
+are rejected. Additional properties remain allowed and do not change the
+interpretation of recognized fields. Finite additional numeric values are kept.
+The canonical report records the effective configuration, including the derived
+`config_id` and an integer width. Validation diagnostics name the field and the
+rule. They do not repeat arbitrary supplied values.
+
+Files that `tacs scan` previously accepted with only the three ABI fields, or
+with schema violations such as a null `mitigation_path` on the risky ILP32
+signed 32-bit scenario, are no longer accepted. Update those files to the
+published contract.
+
 ## Validation Rules
 
 The configuration must satisfy these business rules:
 
 1. **`_TIME_BITS` consistency**: If `d_time_bits_supported=false`, then `d_time_bits_setting` must be `"not_available"`
 2. **`_TIME_BITS` availability**: If `d_time_bits_supported=true`, then `d_time_bits_setting` cannot be `"not_available"` (`"unknown"` is allowed: support can be known while the build's setting is not)
-3. **`_TIME_BITS` unknown**: If `d_time_bits_supported` is `null` or omitted, then `d_time_bits_setting` cannot be `"not_available"`; use `"unknown"`
-4. **C library other**: If `c_library="other"`, then `c_library_other_text` must be non-empty
-5. **Mitigation requirement**: If `scenario_hint` begins with `"ILP32-32bit-signed-time64_no"` or `"ILP32-32bit-signed-time64_unknown"` (any trailing `_TIME_BITS` segment included), then `mitigation_path` is required and cannot be `null`. Unknown time64 availability counts here because the risk a mitigation would address has not been ruled out
-6. **Toolchain flags format**: Must match pattern `^(-{1,2}[A-Za-z0-9_][A-Za-z0-9_-]*(=.+)?|-[DU][A-Za-z0-9_]+(=.+)?)$`
+3. **`_TIME_BITS` unknown**: If `d_time_bits_supported` is `null`, then `d_time_bits_setting` cannot be `"not_available"`; use `"unknown"`. A supplied configuration must include `d_time_bits_supported`.
+4. **C library other**: If `c_library="other"`, then `c_library_other_text` must be a string containing at least one non-whitespace character
+5. **Mitigation requirement**: If the effective configuration is ILP32 with a signed 32-bit `time_t`, and `time64_functions_available` is `false` or `null`, then `mitigation_path` must be `upgrade_env` or `stay_and_patch`. This requirement follows those facts. Omitting `scenario_hint`, or supplying a hint that describes a different scenario, does not waive it. The requirement is not applied to every 32-bit configuration. A mitigation path records a declared response; it does not confirm that a rollover risk is resolved.
+6. **Scenario hint consistency**: `scenario_hint` is descriptive. It cannot override the ABI fields. A supplied hint is rejected when it names a different hardware model, `time_t` width, signedness, time64 state, or `_TIME_BITS` setting than the configuration records. Equivalent historical forms remain valid when they do not contradict those facts, including `LP64-64bit-N/A` for LP64 with a 64-bit `time_t` and hints with a trailing `-N/A`. The hint must match that grammar as a complete string: a trailing newline, carriage return, or other suffix is rejected. If the hint is omitted, the scanner derives one from the effective fields.
+7. **Toolchain flags format**: Must match pattern `^(-{1,2}[A-Za-z0-9_][A-Za-z0-9_-]*(=.+)?|-[DU][A-Za-z0-9_]+(=.+)?)$`
 
 ## How the Scanner Uses Configuration
 
@@ -173,10 +221,11 @@ Different scenarios trigger different detection rules:
 
 ### Mitigation Path Enforcement
 
-For the risky `ILP32-32bit-signed-time64_no` and `ILP32-32bit-signed-time64_unknown`
-scenarios, the scanner:
+For ILP32 with a signed 32-bit `time_t` when time64 availability is false or
+unknown, the scanner:
 
-1. Requires explicit `mitigation_path` configuration
+1. Requires explicit `mitigation_path` configuration from those ABI facts,
+   whether or not `scenario_hint` is present
 2. Applies stricter detection rules
 3. Flags findings that require immediate attention
 4. Provides mitigation-specific recommendations
@@ -221,8 +270,10 @@ results are more actionable for that ABI / `time_t` model.
 ## Failure behavior
 
 `--env-config` is optional to supply, but not optional to get right. A config that
-cannot be read, is not valid JSON, or does not describe one of the supported target
-environments fails the scan with a message naming the file. No findings are written.
+cannot be read, is not valid JSON, fails the published environment schema, or
+fails the semantic checks in this document fails the scan with a message naming
+the file and the field or rule. No findings are written, and analysis does not
+start.
 
 The alternative would be worse: since `time_t` width and signedness decide whether an
 expression overflows at all, continuing without the requested environment would report

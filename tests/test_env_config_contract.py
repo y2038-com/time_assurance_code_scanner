@@ -34,6 +34,13 @@ VALID_CONFIG = {
     "hardware_model": "ILP32",
     "time_t_size_bits": 32,
     "time_t_signed": "signed",
+    "time64_functions_available": None,
+    "d_time_bits_supported": None,
+    "d_time_bits_setting": "unknown",
+    "c_library": "other",
+    "c_library_other_text": "unspecified test target",
+    "scenario_hint": "ILP32-32bit-signed-time64_unknown",
+    "mitigation_path": "upgrade_env",
 }
 
 
@@ -89,7 +96,7 @@ def test_unrecognized_target_fails_the_scan(tmp_path: Path) -> None:
 def test_missing_required_fields_fails_the_scan(tmp_path: Path) -> None:
     path = _write(tmp_path, "partial.json", json.dumps({"hardware_model": "ILP32"}))
 
-    with pytest.raises(EnvironmentConfigError, match="Missing required fields"):
+    with pytest.raises(EnvironmentConfigError, match="is invalid"):
         _pipeline(str(path))
 
 
@@ -142,8 +149,8 @@ def test_every_supported_config_satisfies_the_contract(
     [
         ("typo.json", None, "Cannot read environment config"),
         ("bad.json", "{oops", "not valid JSON"),
-        ("wrong.json", '{"hardware_model":"ILP32","time_t_size_bits":48,'
-                       '"time_t_signed":"signed"}', "is invalid"),
+        ("wrong.json", json.dumps({**VALID_CONFIG, "time_t_size_bits": 48}),
+         "is invalid"),
     ],
 )
 def test_scan_cli_fails_clearly_without_writing_findings(

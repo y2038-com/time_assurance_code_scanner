@@ -7,7 +7,12 @@ import json
 from pathlib import Path
 from typing import Dict, List, Any, Tuple, Optional
 
-from envui.cli.derive_fields import requires_mitigation_path
+from tacs.core.env_config_validation import (
+    bound_environment_config_errors,
+    collect_environment_config_errors,
+    load_environment_schema,
+    requires_mitigation,
+)
 from tacs.core.env_capabilities import capability_of
 
 try:
@@ -31,13 +36,15 @@ class EnvironmentValidator:
             schema_path = str(
                 pkg_schema if pkg_schema.exists() else Path("envui/schemas/environment.schema.json")
             )
-        self.schema_path = Path(schema_path)
+        self.schema_path = Path(schema_path) if schema_path else None
         self.schema = self._load_schema()
     
     def _load_schema(self) -> Dict[str, Any]:
-        """Load the JSON schema."""
-        with open(self.schema_path, 'r', encoding='utf-8') as f:
-            return json.load(f)
+        """Load the JSON schema from an explicit path or the installed package."""
+        if self.schema_path is not None:
+            with open(self.schema_path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        return load_environment_schema()
     
     def validate(self, config: Dict[str, Any]) -> Tuple[bool, List[str]]:
         """
@@ -49,31 +56,33 @@ class EnvironmentValidator:
         Returns:
             Tuple of (is_valid, list_of_errors)
         """
-        errors = []
-        
-        # JSON Schema validation (if jsonschema is available)
-        if jsonschema is not None:
+        # Shared scanner validation covers the published schema and the
+        # semantic rules that schema-only checks cannot express, including
+        # mitigation requirements that do not depend on scenario_hint and
+        # hints that contradict the ABI fields.
+        errors = collect_environment_config_errors(config)
+        # Keep the established envui business-rule diagnostics. Schema messages
+        # already reject the same structural failures, and these messages name
+        # the replacement a caller should use.
+        if isinstance(config, dict):
+            for error in self._validate_business_rules(config):
+                if error not in errors:
+                    errors.append(error)
+        if self.schema_path is not None and jsonschema is not None and isinstance(config, dict):
+            # An explicit schema path is a test or tooling override. Re-check
+            # structure against that file, then keep the shared semantic errors.
+            # Do not repeat jsonschema's message: it can echo the supplied value.
             try:
                 jsonschema.validate(config, self.schema)
             except jsonschema.ValidationError as e:
-                errors.append(f"Schema validation error: {e.message}")
-            except Exception as e:
-                errors.append(f"Schema validation failed: {e}")
-        else:
-            # Fallback: basic required field validation
-            required_fields = [
-                'hardware_model', 'time_t_size_bits', 'time_t_signed',
-                'time64_functions_available', 'd_time_bits_supported', 
-                'd_time_bits_setting', 'c_library'
-            ]
-            for field in required_fields:
-                if field not in config:
-                    errors.append(f"Missing required field: {field}")
-        
-        # Additional business rule validations
-        errors.extend(self._validate_business_rules(config))
-        
-        return len(errors) == 0, errors
+                field = ".".join(str(part) for part in e.absolute_path) or "configuration"
+                message = f"Schema validation error: {field} failed the {e.validator} constraint"
+                if message not in errors:
+                    errors.append(message)
+        # Bound the combined shared and retained diagnostics with the same
+        # policy used by the scanner.
+        bounded = bound_environment_config_errors(errors)
+        return len(errors) == 0, bounded
     
     def _validate_business_rules(self, config: Dict[str, Any]) -> List[str]:
         """Validate additional business rules not covered by JSON schema."""
@@ -94,19 +103,27 @@ class EnvironmentValidator:
         if d_time_bits_supported is None and d_time_bits_setting == 'not_available':
             errors.append("If d_time_bits_supported is unknown, d_time_bits_setting cannot be 'not_available'; use 'unknown'")
         
-        # Rule 2: c_library="other" requires c_library_other_text
+        # Rule 2: c_library="other" requires a nonblank description. A missing,
+        # null, or non-string value is a validation error, not a strip() crash.
         c_library = config.get('c_library', '')
         c_library_other_text = config.get('c_library_other_text', '')
         
-        if c_library == 'other' and not c_library_other_text.strip():
+        if c_library == 'other' and (
+            not isinstance(c_library_other_text, str) or not c_library_other_text.strip()
+        ):
             errors.append("If c_library='other', c_library_other_text must be non-empty")
         
-        # Rule 3: the risky ILP32-32bit-signed scenarios require mitigation_path
-        scenario_hint = config.get('scenario_hint', '')
+        # Rule 3: mitigation follows the ABI facts, not the optional hint.
         mitigation_path = config.get('mitigation_path')
         
-        if requires_mitigation_path(scenario_hint) and mitigation_path is None:
-            errors.append(f"If scenario_hint='{scenario_hint}', mitigation_path is required")
+        if requires_mitigation(config) and mitigation_path not in (
+            'upgrade_env',
+            'stay_and_patch',
+        ):
+            errors.append(
+                "mitigation_path is required for ILP32 with signed 32-bit time_t "
+                "when time64 availability is false or unknown"
+            )
         
         # Rule 4: toolchain_flags pattern validation. Malformed input is what this
         # method exists to report, so a non-list value or a non-string entry
@@ -123,11 +140,14 @@ class EnvironmentValidator:
             for flag in toolchain_flags:
                 if not isinstance(flag, str):
                     errors.append(
-                        f"Invalid toolchain flag {flag!r}: must be a string, "
+                        "Invalid toolchain flag: must be a string, "
                         f"found {type(flag).__name__}"
                     )
                 elif not re.match(flag_pattern, flag):
-                    errors.append(f"Invalid toolchain flag format: '{flag}'. Must match pattern: {flag_pattern}")
+                    errors.append(
+                        "Invalid toolchain flag format. "
+                        f"Must match pattern: {flag_pattern}"
+                    )
         
         return errors
     
@@ -146,7 +166,8 @@ class EnvironmentValidator:
         # Remove empty optional string fields
         optional_string_fields = ['os_or_rtos', 'c_library_other_text', 'notes']
         for field in optional_string_fields:
-            if field in normalized and not normalized[field].strip():
+            value = normalized.get(field)
+            if field in normalized and isinstance(value, str) and not value.strip():
                 del normalized[field]
         
         # Remove empty toolchain_flags array

@@ -17,6 +17,7 @@ and in the engine itself.
 from __future__ import annotations
 
 import inspect
+import json
 from pathlib import Path
 
 import pytest
@@ -198,7 +199,20 @@ def _batch_pipeline(tmp_path: Path, **overrides: object) -> ScanningPipeline:
     repos_defaults = _repos_defaults()
     env_config = tmp_path / "env.json"
     env_config.write_text(
-        '{"hardware_model":"ILP32","time_t_size_bits":32,"time_t_signed":"signed"}',
+        json.dumps(
+            {
+                "hardware_model": "ILP32",
+                "time_t_size_bits": 32,
+                "time_t_signed": "signed",
+                "time64_functions_available": None,
+                "d_time_bits_supported": None,
+                "d_time_bits_setting": "unknown",
+                "c_library": "other",
+                "c_library_other_text": "unspecified test target",
+                "scenario_hint": "ILP32-32bit-signed-time64_unknown",
+                "mitigation_path": "upgrade_env",
+            }
+        ),
         encoding="utf-8",
     )
     kwargs: dict[str, object] = {
