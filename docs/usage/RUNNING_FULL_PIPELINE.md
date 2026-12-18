@@ -1,7 +1,10 @@
 # Running the Full Analysis Pipeline
 
 Current CLI entrypoint: **`tacs scan`**. For a first local run without an LLM, see
-[QUICK_START.md](../../QUICK_START.md).
+[QUICK_START.md](../../QUICK_START.md). List the built-in environment profiles
+with `tacs configs`. Select one with `tacs scan --config-id` or
+`tacs repos --config-id`. Do not combine local `--config-id` with `--env-config`.
+A profile records analysis assumptions; it does not verify the target system.
 
 ## Overview
 

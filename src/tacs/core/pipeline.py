@@ -93,6 +93,8 @@ class ScanningPipeline:
         migration_to_config_path: Optional[str] = None,
         include_no_findings: bool = False,
         reasoning_effort: Optional[str] = None,
+        *,
+        environment_config: Optional[Dict[str, Any]] = None,
     ):
         """
         Initialize the scanning pipeline.
@@ -123,6 +125,7 @@ class ScanningPipeline:
         self.batch_size_pass3 = batch_size_pass3
         self.token_budget = token_budget
         self.environment_config_path = environment_config_path
+        self._supplied_environment_config = environment_config
         self.debug_pass2 = debug_pass2
         self.debug_candidates = debug_candidates
         self.debug_pass2_detailed = debug_pass2_detailed
@@ -164,8 +167,15 @@ class ScanningPipeline:
                     self.environment_config
                 )
             except EnvironmentConfigValidationError as exc:
+                # An in-memory document has not yet been accepted, so its
+                # supplied config_id must not be copied into the diagnostic.
+                source = (
+                    self.environment_config_path
+                    if self.environment_config_path is not None
+                    else "in-memory configuration"
+                )
                 raise EnvironmentConfigError(
-                    f"Environment config {self.environment_config_path} is invalid: "
+                    f"Environment config {source} is invalid: "
                     f"{exc}"
                 ) from exc
             StatusLogger.timestamped_print(
@@ -306,8 +316,31 @@ class ScanningPipeline:
         without the environment the caller named would silently answer a different
         question than the one asked. Supplying no config stays valid.
         """
-        if not self.environment_config_path:
+        path_supplied = self.environment_config_path is not None
+        if self._supplied_environment_config is not None:
+            if path_supplied:
+                raise EnvironmentConfigError(
+                    "Environment config cannot be supplied both as a file and "
+                    "as a built-in profile"
+                )
+            if not isinstance(self._supplied_environment_config, dict):
+                raise EnvironmentConfigError(
+                    "Environment config built-in profile is invalid: "
+                    "configuration: must be a JSON object"
+                )
+            if not self._supplied_environment_config:
+                raise EnvironmentConfigError(
+                    "Environment config built-in profile is invalid: "
+                    "configuration: must be a non-empty JSON object"
+                )
+            return dict(self._supplied_environment_config)
+
+        if not path_supplied:
             return None
+        if not str(self.environment_config_path).strip():
+            raise EnvironmentConfigError(
+                "Environment config path is empty"
+            )
 
         path = self.environment_config_path
         from tacs.core.env_config_validation import (

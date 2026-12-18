@@ -22,7 +22,15 @@ from tacs.batch_repo_scan import (
     discard_staged_findings,
     run_repo_scan_with_deadline,
 )
-from tacs.core.env_capabilities import UNKNOWN_SETTING, time64_suffix
+from tacs.core.env_config_validation import EnvironmentConfigValidationError
+from tacs.core.env_profiles import (
+    VALID_CONFIG_IDS,
+    UnknownConfigIdError,
+    config_id_to_env_json as _config_id_to_env_json,
+    require_config_id,
+    supported_config_ids,
+    validated_profile_config,
+)
 from tacs.core.file_limits import validate_max_file_size
 from tacs.core.include_patterns import (
     DEFAULT_EXCLUDE_PATTERNS,
@@ -69,16 +77,9 @@ def _run_repo_scan(job: RepoScanJob, *, deadline_sec: float) -> RepoScanOutcome:
     return run_repo_scan_with_deadline(job, deadline_sec=deadline_sec)
 
 DEFAULT_FALLBACK_CONFIG_ID = "ilp32_signed_32bit"
-VALID_CONFIG_IDS = {
-    "ilp32_signed_32bit",
-    "ilp32_signed_64bit",
-    "ilp32_unsigned_32bit",
-    "ilp32_unsigned_64bit",
-    "lp64_signed_32bit",
-    "lp64_signed_64bit",
-    "lp64_unsigned_32bit",
-    "lp64_unsigned_64bit",
-}
+# VALID_CONFIG_IDS and _config_id_to_env_json are imported from the shared
+# profile catalog so batch scans, local --config-id selection, and tacs configs
+# use one set of identifiers and one generator.
 
 
 @dataclass
@@ -540,66 +541,6 @@ def _scan_overrides(overrides: dict[str, Any] | None) -> tuple[dict[str, Any], l
     return cleaned, warnings
 
 
-def _config_id_to_env_json(config_id: str) -> dict[str, Any]:
-    """
-    Build an environment config payload from a compact config id.
-
-    Every field is derived from the three facts the config id establishes: hardware
-    model, time_t signedness, and time_t width. Platform details the id does not
-    imply (C library, OS/RTOS, time64 entry points, _TIME_BITS support) are left
-    unspecified or unknown rather than guessed, because this payload is loaded by
-    the pipeline and reaches the I/O analyzer and LLM prompts.
-    """
-    from tacs.core.config_validator import ConfigValidator
-
-    parts = config_id.strip().lower().split("_")
-    if len(parts) != 3:
-        raise ValueError(f"invalid config id: {config_id}")
-    model, signedness, bits_part = parts
-    if model not in {"ilp32", "lp64"}:
-        raise ValueError(f"invalid hardware model in config id: {config_id}")
-    if signedness not in {"signed", "unsigned"}:
-        raise ValueError(f"invalid signedness in config id: {config_id}")
-    if bits_part not in {"32bit", "64bit"}:
-        raise ValueError(f"invalid time_t size in config id: {config_id}")
-
-    normalized_id = f"{model}_{signedness}_{bits_part}"
-    hardware_model = model.upper()
-    time_t_size_bits = 32 if bits_part == "32bit" else 64
-
-    config_info = ConfigValidator.get_config_info(normalized_id) or {}
-    description = config_info.get(
-        "description", f"{hardware_model} with {signedness} {time_t_size_bits}-bit time_t"
-    )
-
-    return {
-        "config_id": normalized_id,
-        "hardware_model": hardware_model,
-        "time_t_size_bits": time_t_size_bits,
-        "time_t_signed": signedness,
-        # A config id names an ABI, and an ABI ships no entry points: a 64-bit
-        # time_t does not put time64 variants in the C library, and nothing here
-        # says whether that library honours _TIME_BITS. Recording false would
-        # report a library nobody inspected as lacking features nobody checked.
-        "time64_functions_available": None,
-        "d_time_bits_supported": None,
-        "d_time_bits_setting": UNKNOWN_SETTING,
-        "c_library": "other",
-        "c_library_other_text": "unspecified (derived from config id)",
-        "os_or_rtos": "unspecified",
-        "notes": (
-            f"{description}. Derived from config id {normalized_id}; "
-            "C library, OS/RTOS, time64 entry points and _TIME_BITS support are "
-            "not established by the config id."
-        ),
-        "scenario_hint": (
-            f"{hardware_model}-{time_t_size_bits}bit-{signedness}"
-            f"-time64_{time64_suffix(None)}"
-        ),
-        "mitigation_path": "upgrade_env" if time_t_size_bits == 32 else None,
-    }
-
-
 def _parse_detector_recommended_id(recommended_obj: Any) -> str | None:
     if recommended_obj is None:
         return None
@@ -867,6 +808,84 @@ def _resolve_effective_config(
     )
 
 
+def _normalized_config_override(raw: Any) -> str | None:
+    """Return the existing batch normalization of a per-repository override."""
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip().lower()
+    return None
+
+
+def _invalid_fallback_message() -> str:
+    accepted = ", ".join(supported_config_ids())
+    return (
+        "invalid --fallback-config. "
+        f"Supported ids: {accepted}. See tacs configs."
+    )
+
+
+def _override_selection(overrides: dict[str, Any] | None) -> tuple[str, str | None]:
+    """Classify a per-repository override without treating explicit blanks as absent.
+
+    Returns ``("absent", None)`` when the key is missing, ``("valid", id)`` for a
+    historically normalized catalog identifier, and ``("invalid", None)`` for an
+    explicitly supplied null, empty, whitespace-only, non-string, or unsupported
+    value.
+    """
+    if not isinstance(overrides, dict) or "config_override" not in overrides:
+        return "absent", None
+    raw = overrides["config_override"]
+    if not isinstance(raw, str) or not raw.strip():
+        return "invalid", None
+    normalized = raw.strip().lower()
+    if normalized not in VALID_CONFIG_IDS:
+        return "invalid", None
+    return "valid", normalized
+
+
+def _validate_explicit_batch_profile(
+    *,
+    config_id: str | None,
+    fallback_explicit: bool,
+    fallback_config_id: str,
+    tasks: list[RepoTask],
+) -> dict[str, Any] | None:
+    """Reject conflicting explicit batch selections before repository preparation.
+
+    When an invocation-level profile is selected, the generated configuration is
+    also accepted only through the shared Issue #75 contract. The validated
+    document is returned so later repository writes reuse the preflight result.
+    """
+    if config_id is None:
+        return None
+    try:
+        validated = validated_profile_config(config_id)
+    except (UnknownConfigIdError, EnvironmentConfigValidationError) as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    if fallback_explicit and fallback_config_id != config_id:
+        raise SystemExit(
+            "error: --fallback-config "
+            f"{fallback_config_id!r} conflicts with --config-id {config_id!r}. "
+            "An invocation-level profile skips detection, so an explicit fallback "
+            "must name the same profile or be omitted."
+        )
+    for task in tasks:
+        state, normalized = _override_selection(task.scan_overrides)
+        if state == "absent":
+            continue
+        if state != "valid" or normalized is None:
+            raise SystemExit(
+                "error: invalid config_override "
+                f"(manifest line {task.source_line})"
+            )
+        if normalized != config_id:
+            raise SystemExit(
+                "error: config_override "
+                f"{normalized!r} conflicts with --config-id {config_id!r} "
+                f"(manifest line {task.source_line})"
+            )
+    return validated
+
+
 def _repo_matches_filters(task: RepoTask, filters: Iterable[str]) -> bool:
     terms = [t.lower() for t in filters if t]
     if not terms:
@@ -985,7 +1004,26 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--detect-y2106", action=argparse.BooleanOptionalAction, default=False, help="Enable Y2106 detection (default: disabled, matching tacs scan)")
     parser.add_argument("--confidence-floor", type=float, default=DEFAULT_CONFIDENCE_FLOOR, help=f"Confidence a classification needs to count as decided; the LLM prompts quote it too (default: {DEFAULT_CONFIDENCE_FLOOR})")
-    parser.add_argument("--fallback-config", default=DEFAULT_FALLBACK_CONFIG_ID, help=f"Fallback config id when detection is uncertain (default: {DEFAULT_FALLBACK_CONFIG_ID})")
+    parser.add_argument(
+        "--config-id",
+        default=None,
+        help=(
+            "Built-in environment profile for every repository in this invocation. "
+            "Skips automatic detection. Cannot disagree with a per-repository "
+            "config_override or an explicitly supplied --fallback-config. "
+            "See tacs configs."
+        ),
+    )
+    parser.add_argument(
+        "--fallback-config",
+        default=None,
+        help=(
+            "Fallback config id when detection is uncertain "
+            f"(default: {DEFAULT_FALLBACK_CONFIG_ID}). "
+            "Used only when --config-id is omitted. An explicit fallback that "
+            "disagrees with --config-id is rejected."
+        ),
+    )
     parser.add_argument("--config-min-confidence", type=float, default=0.70, help="Minimum detection confidence to accept recommended config (default: 0.70)")
     parser.add_argument("--include-no-findings", action=argparse.BooleanOptionalAction, default=False, help="Include NO findings in output (default: disabled)")
     parser.add_argument("--verbose", action="store_true", help="Verbose logging")
@@ -1014,9 +1052,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     configure_logging(effective_log_level)
 
-    fallback_config_id = args.fallback_config.strip().lower()
+    fallback_explicit = args.fallback_config is not None
+    fallback_raw = (
+        args.fallback_config if fallback_explicit else DEFAULT_FALLBACK_CONFIG_ID
+    )
+    fallback_config_id = str(fallback_raw).strip().lower()
     if fallback_config_id not in VALID_CONFIG_IDS:
-        raise SystemExit(f"invalid --fallback-config: {args.fallback_config}")
+        raise SystemExit(_invalid_fallback_message())
+    invocation_config_id = None
+    if args.config_id is not None:
+        try:
+            invocation_config_id = require_config_id(args.config_id)
+        except UnknownConfigIdError as exc:
+            raise SystemExit(f"error: {exc}") from exc
     if args.scanner_timeout_sec <= 0:
         raise SystemExit(
             "error: --scanner-timeout-sec must be greater than 0 "
@@ -1054,6 +1102,12 @@ def main(argv: list[str] | None = None) -> int:
     tasks = [t for t in all_tasks if t.enabled and _repo_matches_filters(t, args.repo)]
     if args.limit is not None:
         tasks = tasks[: max(0, args.limit)]
+    invocation_environment_config = _validate_explicit_batch_profile(
+        config_id=invocation_config_id,
+        fallback_explicit=fallback_explicit,
+        fallback_config_id=fallback_config_id,
+        tasks=tasks,
+    )
 
     results: list[dict[str, Any]] = []
     counters = {"success": 0, "failed": 0, "timeout": 0, "skipped": 0}
@@ -1173,33 +1227,54 @@ def main(argv: list[str] | None = None) -> int:
 
             stage = "config_detect"
             explicit_config_override = overrides.get("config_override")
-            explicit_config_id = (
-                explicit_config_override.strip().lower()
-                if isinstance(explicit_config_override, str) and explicit_config_override.strip()
-                else None
-            )
+            explicit_config_id = _normalized_config_override(explicit_config_override)
             if explicit_config_id is not None and explicit_config_id not in VALID_CONFIG_IDS:
                 raise RuntimeError(f"invalid config_override: {explicit_config_override}")
 
-            effective_config_id, config_source, config_reason, detection_payload = (
-                _resolve_effective_config(
-                    explicit_config_id=explicit_config_id,
-                    repo_dir=repo_dir,
-                    fallback_config_id=fallback_config_id,
-                    config_min_confidence=args.config_min_confidence,
-                )
-            )
-            if config_source == "explicit":
+            if invocation_config_id is not None:
+                effective_config_id = invocation_config_id
+                config_source = "explicit"
+                if explicit_config_id is None:
+                    config_reason = "invocation --config-id provided"
+                else:
+                    config_reason = (
+                        "invocation --config-id matches repository config_override"
+                    )
+                detection_payload = {
+                    "skipped": True,
+                    "reason": "explicit --config-id provided",
+                    "config_id": invocation_config_id,
+                    "config_override": explicit_config_id,
+                    "experimental": True,
+                }
                 LOGGER.debug(
-                    "skipping config auto-detect for %s (config_override=%s)",
+                    "skipping config auto-detect for %s (--config-id=%s)",
                     dry_repo_key,
-                    explicit_config_id,
+                    invocation_config_id,
                 )
+            else:
+                effective_config_id, config_source, config_reason, detection_payload = (
+                    _resolve_effective_config(
+                        explicit_config_id=explicit_config_id,
+                        repo_dir=repo_dir,
+                        fallback_config_id=fallback_config_id,
+                        config_min_confidence=args.config_min_confidence,
+                    )
+                )
+                if config_source == "explicit":
+                    LOGGER.debug(
+                        "skipping config auto-detect for %s (config_override=%s)",
+                        dry_repo_key,
+                        explicit_config_id,
+                    )
 
             _write_json(per_repo_dir / "config_detection.json", detection_payload)
 
             env_config_path = per_repo_dir / "env_config.json"
-            _write_json(env_config_path, _config_id_to_env_json(effective_config_id))
+            if invocation_environment_config is not None:
+                _write_json(env_config_path, dict(invocation_environment_config))
+            else:
+                _write_json(env_config_path, _config_id_to_env_json(effective_config_id))
 
             # Own stage so a rejected override is not reported as a config-detection
             # failure, which is what the caller would go looking at.

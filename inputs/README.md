@@ -68,8 +68,16 @@ Batch-wide defaults use the same analysis flags as a single-repo scan:
 ```bash
 tacs repos --repos-file inputs/my_repos.jsonl --llm ollama --model gpt-oss:120b-cloud
 tacs repos --repos-file inputs/my_repos.jsonl --llm none
+tacs repos --repos-file inputs/my_repos.jsonl --config-id ilp32_signed_64bit --llm none
 tacs repos --repos-file inputs/my_repos.jsonl --include '**/*.c' --exclude '**/vendor/**' --min-risk medium
 ```
+
+`--config-id` selects one built-in profile for the whole invocation and skips
+automatic detection. A repository `config_override` may repeat that same id.
+A different, empty, or invalid override, or an explicitly supplied
+`--fallback-config` that names a different id, is rejected. When `--config-id`
+is omitted, detection and `--fallback-config` keep their previous behavior,
+and a manifest may still select different per-repository overrides.
 
 `max_file_size` is enforced while files are enumerated, so an oversized file is
 never parsed or sent to a model. Each repository records the limit it applied and

@@ -40,6 +40,14 @@ def version_cmd() -> None:
     click.echo(f"tacs {__version__}")
 
 
+@app.command("configs")
+def configs_cmd() -> None:
+    """List the built-in environment profiles and their meanings."""
+    from tacs.core.env_profiles import format_profile_listing
+
+    click.echo(format_profile_listing(), nl=False)
+
+
 # Primary single-repo scan (Click command defined in scan_command.py)
 from tacs.scan_command import main as scan_main  # noqa: E402
 
