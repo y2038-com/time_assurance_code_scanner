@@ -11,6 +11,18 @@ currently **1.3**.
 
 ## Unreleased
 
+- Select a built-in environment profile with `tacs scan --config-id` and
+  `tacs repos --config-id`, and list the eight supported identifiers with
+  `tacs configs` (issue #74). Profile selection names analysis assumptions for
+  ABI, `time_t` width, and signedness. It does not establish the real
+  configuration of a target system. Unspecified platform details remain
+  unknown. `--config-id` and `--env-config` are mutually exclusive. An
+  invocation-level batch profile skips automatic detection and rejects a
+  conflicting `config_override` or an explicitly supplied conflicting
+  `--fallback-config`. An explicitly empty `--config-id` is rejected rather
+  than treated as omitted. Omitting the new option preserves the previous
+  local and batch behavior. Custom JSON configurations remain supported.
+  Multiple profiles in one invocation are not part of this change.
 - Align `tacs scan --env-config` validation with the published environment
   schema (issue #75). A supplied configuration must include the schema's
   required fields and canonical enumeration values. Integral widths `32.0` and

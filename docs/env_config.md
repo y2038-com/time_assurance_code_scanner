@@ -1,8 +1,8 @@
-# Environment configuration (`--env-config`)
+# Environment configuration (`--env-config` and `--config-id`)
 
 This document explains the environment configuration fields used by **TACS**
-(`tacs scan --env-config …`) and how they influence time-assurance analysis
-(Y2038 / Y2106 class risks).
+(`tacs scan --env-config …` or `tacs scan --config-id …`) and how they influence
+time-assurance analysis (Y2038 / Y2106 class risks).
 
 ## Overview
 
@@ -136,6 +136,86 @@ The hint is a label. Scan logic reads the structured ABI fields
   - `"upgrade_env"`: Upgrade to 64-bit time_t environment
   - `"stay_and_patch"`: Stay with 32-bit time_t but patch code
   - `null`: No mitigation required
+
+## Built-in profiles
+
+`tacs configs` lists the eight supported profile identifiers. Each identifier
+names an ABI, a `time_t` width, and a signedness. Those are analysis
+assumptions, not a verified configuration of a particular operating system,
+processor, compiler, or deployed platform.
+
+```bash
+tacs configs
+
+tacs scan \
+  --root tests/patterns \
+  --rules src/tacs/rules/y2038_sample_rules.json \
+  --config-id ilp32_signed_32bit \
+  --llm none \
+  --out findings_32bit.json
+
+tacs scan \
+  --root tests/patterns \
+  --rules src/tacs/rules/y2038_sample_rules.json \
+  --config-id ilp32_signed_64bit \
+  --llm none \
+  --out findings_64bit.json
+```
+
+The two scan examples keep the same ABI and signedness and change only the
+explicit `time_t` width assumption. Use distinct output paths so the second
+scan does not overwrite the first. Candidate counts can differ because the
+width changes which expressions are treated as 32-bit `time_t` values.
+`--rules` remains required. Other generated fields, including the 32-bit
+`mitigation_path` default, are derived configuration values rather than
+verified target facts.
+
+| Configuration ID | ABI | `time_t` width | Signedness |
+| --- | --- | ---: | --- |
+| `ilp32_signed_32bit` | ILP32 | 32 | signed |
+| `ilp32_signed_64bit` | ILP32 | 64 | signed |
+| `ilp32_unsigned_32bit` | ILP32 | 32 | unsigned |
+| `ilp32_unsigned_64bit` | ILP32 | 64 | unsigned |
+| `lp64_signed_32bit` | LP64 | 32 | signed |
+| `lp64_signed_64bit` | LP64 | 64 | signed |
+| `lp64_unsigned_32bit` | LP64 | 32 | unsigned |
+| `lp64_unsigned_64bit` | LP64 | 64 | unsigned |
+
+A generated profile leaves platform details unknown:
+
+- `time64_functions_available`: `null`
+- `d_time_bits_supported`: `null`
+- `d_time_bits_setting`: `unknown`
+- `c_library`: `other`
+- `c_library_other_text`: `unspecified (derived from config id)`
+- `os_or_rtos`: `unspecified`
+
+The generated 32-bit profiles also set `mitigation_path` to `upgrade_env`. That
+value is the existing generated batch default. It is not an explicit width
+assumption and not a verified mitigation recommendation for a particular
+platform.
+
+`--config-id` and `--env-config` cannot be used together, even when they would
+describe the same ABI or when one supplied value is empty. An unknown,
+empty, whitespace-only, or noncanonical identifier is rejected and the
+diagnostic lists the accepted ids or points to `tacs configs`. Omitting
+both options preserves a scan with no declared environment.
+
+`tacs repos --config-id ID` selects one invocation-level profile and skips
+automatic detection. A per-repository `config_override` may repeat the same
+id. A different, empty, null, or otherwise invalid override is rejected
+before repository preparation. An explicitly supplied `--fallback-config`
+must name the same profile or be omitted; detection is not performed when
+`--config-id` is set. The implicit fallback default does not conflict with
+`--config-id`. When `--config-id` is omitted, batch scans keep the previous
+override, detection, and fallback behavior, including manifests that select
+different per-repository overrides.
+
+The canonical report records the effective configuration after the same
+Issue #75 validation used for a custom JSON file. Custom JSON remains the way
+to declare platform details that a profile identifier does not establish.
+One invocation selects one profile. Scanning several profiles in one command
+is not supported.
 
 ## Validation contract
 

@@ -48,13 +48,18 @@ writes those locations to `findings.json`. Classifications stay `abstain` until
 you opt into an LLM.
 
 ```bash
+tacs configs
+
 tacs scan \
   --root tests/patterns \
   --rules src/tacs/rules/y2038_sample_rules.json \
-  --env-config configs/example.env_config.json \
+  --config-id ilp32_signed_32bit \
   --llm none \
   --out findings.json
 ```
+
+`--config-id` selects one built-in profile. `--env-config` remains available
+for a custom JSON file. The two options cannot be combined.
 
 You should see a non-empty `findings` array (often hundreds of candidates on the
 full patterns tree). Treat them as **candidates for review**, not confirmed defects.

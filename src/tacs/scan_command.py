@@ -68,6 +68,14 @@ def _default_model() -> str:
     ),
 )
 @click.option(
+    '--config-id',
+    default=None,
+    help=(
+        'Built-in environment profile id (optional; see tacs configs). '
+        'Mutually exclusive with --env-config.'
+    ),
+)
+@click.option(
     '--env-config',
     help='Environment configuration JSON file path (optional; must be valid if given)',
 )
@@ -168,6 +176,7 @@ def main(
     batch_size_stage2: int,
     batch_size_stage3: int,
     token_budget: int,
+    config_id: str,
     env_config: str,
     debug_stage2: bool,
     debug_candidates: bool,
@@ -197,6 +206,32 @@ def main(
     root_path = Path(root)
     if not root_path.exists():
         StatusLogger.timestamped_error(f"Root directory does not exist: {root}")
+        sys.exit(1)
+
+    # Presence, not truthiness: an omitted option is None, while an explicitly
+    # supplied empty value is still an explicit selection and must fail closed.
+    config_id_supplied = config_id is not None
+    env_config_supplied = env_config is not None
+    if config_id_supplied and env_config_supplied:
+        StatusLogger.timestamped_error(
+            "--config-id and --env-config are mutually exclusive"
+        )
+        sys.exit(1)
+
+    supplied_environment_config = None
+    if config_id_supplied:
+        from tacs.core.env_config_validation import EnvironmentConfigValidationError
+        from tacs.core.env_profiles import UnknownConfigIdError, validated_profile_config
+
+        try:
+            supplied_environment_config = validated_profile_config(config_id)
+        except (UnknownConfigIdError, EnvironmentConfigValidationError) as exc:
+            StatusLogger.timestamped_error(str(exc))
+            sys.exit(1)
+    elif env_config_supplied and not str(env_config).strip():
+        StatusLogger.timestamped_error(
+            "explicit --env-config is empty"
+        )
         sys.exit(1)
     
     rules_path = Path(rules)
@@ -246,6 +281,7 @@ def main(
             batch_size_pass3=batch_size_stage3,
             token_budget=token_budget,
             environment_config_path=env_config,
+            environment_config=supplied_environment_config,
             debug_pass2=debug_stage2,
             debug_candidates=debug_candidates,
             debug_pass2_detailed=debug_stage2_detailed,

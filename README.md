@@ -84,7 +84,7 @@ the selected LLM.
 
 ## Environment configuration (important)
 
-Scans are only as meaningful as the assumed ABI/`time_t` model. Prefer an explicit `--env-config` JSON (see `configs/` and `docs/env_config.md`).
+Scans are only as meaningful as the assumed ABI/`time_t` model. Prefer an explicit `--env-config` JSON or a built-in `--config-id` profile (see `tacs configs` and `docs/env_config.md`). A profile selects analysis assumptions; it does not verify the real target configuration.
 
 `tacs detect` can *guess* among eight configs from Makefiles/CMake. That path is **experimental** and often low-confidence — use it for convenience, not as ground truth. Batch/`repos` may fall back when detection is unsure; set an explicit `config_override` in the JSONL when you know the target.
 
@@ -97,13 +97,18 @@ pip install -e ".[dev]"
 
 tacs version
 
+tacs configs
+
 tacs scan \
   --root tests/patterns \
   --rules src/tacs/rules/y2038_sample_rules.json \
-  --env-config configs/example.env_config.json \
+  --config-id ilp32_signed_32bit \
   --llm none \
   --out findings.json
 ```
+
+A custom JSON file remains available with `--env-config`. Do not combine
+`--config-id` and `--env-config`.
 
 Then open `findings.json`. For providers, troubleshooting, and batch/render, see **[QUICK_START.md](QUICK_START.md)**.
 
