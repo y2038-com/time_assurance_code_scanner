@@ -11,6 +11,15 @@ currently **1.3**.
 
 ## Unreleased
 
+- Search the complete decoded contents of each eligible source file during
+  I/O file selection (issue #43). The I/O prescan no longer stops at a fixed
+  8,192-character prefix, so a recognized I/O call can select a file wherever
+  it appears. Existing include and exclude patterns, file-size eligibility,
+  root-containment, and symlink protections still decide which files may be
+  opened. Detailed I/O analysis remains limited to the supported function
+  registry, current analysis capabilities, and the existing score threshold.
+  Complete file selection does not guarantee detection of every possible
+  time-related I/O vulnerability.
 - Select a built-in environment profile with `tacs scan --config-id` and
   `tacs repos --config-id`, and list the eight supported identifiers with
   `tacs configs` (issue #74). Profile selection names analysis assumptions for

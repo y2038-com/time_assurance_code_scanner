@@ -570,6 +570,16 @@ misinterpret time when it is:
 TACS performs specialized checks for these boundary conditions (enabled by
 default; can be disabled on `tacs scan`).
 
+Before detailed I/O analysis, TACS selects eligible source files whose
+complete decoded contents contain at least one recognized I/O call. File
+selection no longer examines only a fixed prefix. Existing include and
+exclude patterns, file-size limits, root containment, and symlink
+protections still decide which files are eligible. Detailed analysis remains
+subject to the supported I/O functions, current analysis capabilities, and
+the existing publication score threshold. Selecting every eligible file that
+contains a recognized call does not guarantee detection of every possible
+time-related I/O vulnerability.
+
 ## Formatted I/O example
 
 ```c

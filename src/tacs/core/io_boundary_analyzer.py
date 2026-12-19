@@ -259,7 +259,7 @@ class IOBoundaryAnalyzer:
         if not self.enable_io_analysis:
             return []
         
-        # Step 1: Quick regex pass to identify files with I/O function names
+        # Step 1: Select eligible files whose complete contents contain a recognized I/O call
         files_with_io = self._identify_files_with_io(root_path, include_patterns, exclude_patterns)
         
         if not files_with_io:
@@ -298,11 +298,14 @@ class IOBoundaryAnalyzer:
         exclude_patterns: List[str]
     ) -> List[str]:
         """
-        Quick regex pass to find files containing I/O function names.
+        Select eligible files that contain at least one recognized I/O call.
 
-        Uses the same canonical in-repo enumeration as metrics/IR discovery so
-        symlink aliases collapse and targets outside the repository root are
-        never opened.
+        The prescan searches the complete decoded contents of each already
+        eligible file with the existing I/O regular expression. Canonical
+        enumeration still applies include and exclude patterns, file-size
+        eligibility, root containment, and symlink protections before a file
+        is opened. Files without a recognized call are not sent to detailed
+        I/O analysis. A read failure skips that file without raising.
         """
         function_names = '|'.join(re.escape(f) for f in IOFunctionRegistry.ALL_FUNCTIONS)
         io_pattern = re.compile(
@@ -325,7 +328,7 @@ class IOBoundaryAnalyzer:
         for file_path in enumeration.files:
             try:
                 with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
-                    content = f.read(8192)  # Read first 8KB for quick check
+                    content = f.read()  # Complete decoded contents of an eligible file
                     if io_pattern.search(content):
                         files_with_io.append(str(file_path))
             except OSError:
