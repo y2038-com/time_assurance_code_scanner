@@ -10,6 +10,10 @@ from tacs.core.io_format_parser import FormatSpecifierParser, FormatSpec
 from tacs.core.status_logger import StatusLogger
 from tacs.core.source_files import enumerate_source_files
 from tacs.core.include_patterns import resolved_include_patterns
+from tacs.core.external_interface import (
+    analyze_external_interface_source,
+    validate_external_interface_policy,
+)
 
 
 class IOFunctionRegistry:
@@ -191,6 +195,7 @@ class IOBoundaryAnalyzer:
         
         # Scoring model
         self.scoring_model = IOScoringModel(score_weights)
+        validate_external_interface_policy(IOFunctionRegistry.EXTERNAL_INTERFACE)
         
         # Track time-bearing assignments (enhanced detection)
         self._time_assignments: Dict[str, Set[str]] = {}  # file -> set of variable names
@@ -388,6 +393,10 @@ class IOBoundaryAnalyzer:
                     file_path, line_num, line_stripped, file_time_vars
                 )
                 candidates.extend(raw_candidates)
+
+            candidates.extend(
+                self._analyze_external_interface(file_path, lines, file_aliases)
+            )
         finally:
             self.time_t_aliases = prev_aliases
             self.time_bearing_symbols = prev_bearing
@@ -502,6 +511,61 @@ class IOBoundaryAnalyzer:
                     candidates.append(candidate)
         
         return candidates
+
+    def _analyze_external_interface(
+        self,
+        file_path: str,
+        lines: List[str],
+        file_aliases: Dict[str, List[str]],
+    ) -> List[IOCandidate]:
+        """Analyze registered external-interface calls such as ioctl."""
+        source = "".join(lines)
+        hits = analyze_external_interface_source(source, aliases=file_aliases)
+        candidates: List[IOCandidate] = []
+        for hit in hits:
+            time_context = {
+                "is_direct_time_t": True,
+                "is_sizeof_time_t": False,
+                "is_struct_with_time_field": False,
+            }
+            io_call_info = {
+                "has_explicit_cast": False,
+                "is_external_boundary": True,
+            }
+            score = self.scoring_model.score_candidate(
+                io_call_info, time_context, self.environment_config or {}
+            )
+            if score < self.score_threshold:
+                continue
+            candidate = self._create_io_candidate(
+                file_path,
+                hit.call.line,
+                hit.call.snippet,
+                "ioctl",
+                IOCandidateType.EXTERNAL_INTERFACE_RISK,
+                score=score,
+                reasoning=hit.reasoning,
+            )
+            candidate = candidate.model_copy(
+                update={
+                    "col_start": hit.call.col_start,
+                    "col_end": hit.call.col_end,
+                    "description": hit.description,
+                    "affected_symbols": [hit.symbol],
+                    "abi_assumptions": self._external_abi_assumptions(),
+                }
+            )
+            candidates.append(candidate)
+        return candidates
+
+    def _external_abi_assumptions(self) -> Dict[str, Any]:
+        """Retain explicit environment assumptions without inventing defaults."""
+        config = self.environment_config or {}
+        return {
+            "hardware_model": config.get("hardware_model", "unknown"),
+            "time_t_size_bits": config.get("time_t_size_bits", "unknown"),
+            "time_t_signed": config.get("time_t_signed", "unknown"),
+        }
     
     def _extract_format_string(self, line: str, start_pos: int) -> Optional[Dict[str, Any]]:
         """Extract format string from function call starting at start_pos."""

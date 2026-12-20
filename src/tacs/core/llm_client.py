@@ -948,7 +948,20 @@ Only classify as 'yes' when ALL of these are true:
         }
         if candidate.symbol_role:
             facts["symbol_role"] = candidate.symbol_role
-        metadata = (io_metadata_map or {}).get(candidate_id)
+        metadata_map = io_metadata_map or {}
+        metadata = None
+        if candidate.col_start is not None and candidate.col_end is not None:
+            precise_id = (
+                f"{candidate.file}:{candidate.line}:"
+                f"{candidate.col_start}:{candidate.col_end}:"
+                f"{candidate.symbol}"
+            )
+            metadata = metadata_map.get(precise_id)
+        is_io_candidate = candidate.discovery_method == "io_boundary" or (
+            candidate.symbol_role or ""
+        ).startswith("io_boundary")
+        if metadata is None and is_io_candidate:
+            metadata = metadata_map.get(candidate_id)
         if metadata:
             abi = metadata.get('abi_assumptions', {}) or {}
             facts["io_boundary"] = {

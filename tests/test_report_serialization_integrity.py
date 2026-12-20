@@ -308,7 +308,9 @@ def test_fixture_scan_report_is_complete_and_matches_the_previous_writer(
     meta = data["meta"]
     assert data["schema_version"] == "1.3"
     assert (meta["metrics"]["total_files"], meta["metrics"]["total_lines"]) == (17, 4607)
-    assert len(data["candidates"]) == meta["candidate_summary"]["total"] == 1142
+    # Issue #45 adds two external-interface candidates for the existing
+    # ioctl calls in test_migration_patterns.c. Earlier identities remain.
+    assert len(data["candidates"]) == meta["candidate_summary"]["total"] == 1144
     assert meta["candidate_summary"]["functions_with_candidates"] == 446
     assert len(data["findings"]) == meta["candidate_summary"]["findings"] == 446
     assert data["assessments"] == [] and meta["assessment_summary"]["total"] == 0

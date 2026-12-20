@@ -7,7 +7,7 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Callable, Set
+from typing import List, Dict, Any, Optional, Callable, Set, Sequence, Tuple
 from tacs.core.schema import (
     Candidate, Finding, LLMResponse, ScanResults, ScanMetadata, Metrics,
     Y2038Issue, SeverityLevel, IOCandidate
@@ -259,6 +259,7 @@ class ScanningPipeline:
         
         # Metadata mapping for I/O-boundary candidates
         self.io_metadata_map: Dict[str, Dict[str, Any]] = {}
+        self._io_line_index: Optional[Dict[Tuple[str, int], List[Dict[str, Any]]]] = None
         
         # Metadata mapping for migration risks
         self.migration_metadata: Dict[str, List[Dict[str, Any]]] = {}
@@ -489,6 +490,12 @@ class ScanningPipeline:
         self.root_path = str(Path(root_path).resolve())
         if hasattr(self, 'function_analyzer'):
             self.function_analyzer.root_path = self.root_path
+
+        # A reused pipeline must not retain I/O metadata from a previous scan.
+        self.io_metadata_map = {}
+        self._io_line_index = None
+        if hasattr(self, 'llm_client') and self.llm_client:
+            self.llm_client.io_metadata_map = self.io_metadata_map
 
         # Initialize scan session
         session = ScanSession(
@@ -726,12 +733,11 @@ class ScanningPipeline:
             
             # Merge I/O candidates with regular candidates
             # Convert IOCandidate to Candidate and store metadata in mapping
+            line_records: Dict[str, List[Dict[str, Any]]] = {}
             for io_cand in io_candidates:
                 candidate = self._convert_io_candidate_to_candidate(io_cand)
                 filtered_candidates.append(candidate)
-                # Store metadata in mapping (not as attribute)
-                candidate_id = f"{candidate.file}:{candidate.line}"
-                self.io_metadata_map[candidate_id] = {
+                metadata = {
                     'io_category': io_cand.io_category.value,
                     'io_function': io_cand.io_function,
                     'io_score': io_cand.io_score,
@@ -741,11 +747,26 @@ class ScanningPipeline:
                     'abi_assumptions': io_cand.abi_assumptions,
                     'reasoning': io_cand.reasoning
                 }
+                # Precise key keeps same-line calls distinct. The historical
+                # file:line key is published only when association is unique
+                # or every record on that line agrees.
+                precise_id = (
+                    f"{candidate.file}:{candidate.line}:"
+                    f"{candidate.col_start or 0}:{candidate.col_end or 0}:"
+                    f"{candidate.symbol}"
+                )
+                self.io_metadata_map[precise_id] = metadata
+                line_id = f"{candidate.file}:{candidate.line}"
+                line_records.setdefault(line_id, []).append(metadata)
                 # Debug: Log I/O candidate metadata storage
                 if self.debug_candidates:
-                    StatusLogger.timestamped_debug(f"  I/O candidate stored: {candidate_id} (score={io_cand.io_score:.1f}, {io_cand.io_category.value})")
-            
+                    StatusLogger.timestamped_debug(f"  I/O candidate stored: {precise_id} (score={io_cand.io_score:.1f}, {io_cand.io_category.value})")
+            for line_id, records in line_records.items():
+                agreed = self._agreed_io_metadata(records)
+                if agreed is not None:
+                    self.io_metadata_map[line_id] = agreed
             # Update LLM client with I/O metadata map
+            self._io_line_index = None
             if hasattr(self, 'llm_client') and self.llm_client:
                 self.llm_client.io_metadata_map = self.io_metadata_map
         else:
@@ -777,22 +798,13 @@ class ScanningPipeline:
             
             # Also analyze I/O candidates for migration risks
             if self.io_analyzer and hasattr(self, 'io_metadata_map'):
-                for candidate_id, io_metadata in self.io_metadata_map.items():
-                    # Extract file and line from candidate_id
-                    try:
-                        file_path, line_str = candidate_id.rsplit(':', 1)
-                        line_num = int(line_str)
-                        
-                        # Find the code snippet (would need to load file or get from candidate)
-                        # For MVP, use the metadata we have
-                        io_risks = migration_analyzer.analyze_io_migration_risks(
-                            io_candidate={'file': file_path, 'line': line_num, **io_metadata},
-                            io_function=io_metadata.get('io_function', 'unknown'),
-                            code=io_metadata.get('reasoning', '')
-                        )
-                        migration_risks.extend(io_risks)
-                    except (ValueError, AttributeError):
-                        continue
+                for file_path, line_num, io_metadata in self._iter_io_migration_records():
+                    io_risks = migration_analyzer.analyze_io_migration_risks(
+                        io_candidate={'file': file_path, 'line': line_num, **io_metadata},
+                        io_function=io_metadata.get('io_function', 'unknown'),
+                        code=io_metadata.get('reasoning', '')
+                    )
+                    migration_risks.extend(io_risks)
             
             StatusLogger.timestamped_print(f"Found {len(migration_risks)} migration risks")
             session.end_timing("migration_analysis")
@@ -1225,10 +1237,9 @@ class ScanningPipeline:
                 )
                 # Check for I/O metadata for candidate lines in this function
                 if func.candidate_lines:
-                    for line in func.candidate_lines:
-                        self._attach_io_metadata_to_finding(finding, func.file_path, line)
-                        if finding.io_category:  # Stop after first match
-                            break
+                    self._attach_io_metadata_for_function(
+                        finding, func.file_path, func.candidate_lines
+                    )
                 findings.append(finding)
             return findings
         
@@ -1579,14 +1590,13 @@ class ScanningPipeline:
                         iteration_count=1,
                         final_pass="S2_P1"
                     )
-                    # Check for I/O metadata: try issue_line first, then all candidate_lines in function
-                    # This handles cases where LLM reports issue at different line than I/O candidate
+                    # Prefer the issue line. Fall back to other function lines
+                    # only when those lines do not carry mixed I/O evidence.
                     if not self._attach_io_metadata_to_finding(finding, function.file_path, focus_line):
-                        # If not found at issue_line, check all candidate lines in the function
                         if candidate_lines:
-                            for cand_line in candidate_lines:
-                                if self._attach_io_metadata_to_finding(finding, function.file_path, cand_line):
-                                    break  # Stop after first match
+                            self._attach_io_metadata_for_function(
+                                finding, function.file_path, candidate_lines
+                            )
                     findings.append(finding)
             else:
                 # Create finding for the function itself - only include candidate lines
@@ -1644,11 +1654,11 @@ class ScanningPipeline:
                     iteration_count=1,
                     final_pass="F1"
                 )
-                # Check for I/O metadata for candidate lines in this function
-                # Try all candidate lines until we find a match
-                for line in candidate_lines:
-                    if self._attach_io_metadata_to_finding(finding, function.file_path, line):
-                        break  # Stop after first successful match
+                # Attach function-level I/O metadata only when the function's
+                # candidate lines agree. Mixed evidence is omitted.
+                self._attach_io_metadata_for_function(
+                    finding, function.file_path, candidate_lines
+                )
                 findings.append(finding)
         
         return findings
@@ -2901,6 +2911,185 @@ Timing (ms):
         
         return context
     
+    @staticmethod
+    def _agreed_io_metadata(
+        records: List[Dict[str, Any]],
+    ) -> Optional[Dict[str, Any]]:
+        """Return metadata only when every same-line record agrees.
+
+        A function-level compatibility finding must not inherit the last
+        call's category when the line contains mixed I/O evidence.
+        """
+        if not records:
+            return None
+        first = records[0]
+        external = any(
+            record.get("io_category") == "external_interface_risk"
+            for record in records
+        )
+        if external:
+            keys = (
+                "io_category",
+                "io_function",
+                "remediation_class",
+                "io_score",
+                "io_confidence",
+                "affected_symbols",
+                "abi_assumptions",
+                "reasoning",
+            )
+        else:
+            # Preserve the historical formatted/raw line-key agreement.
+            keys = ("io_category", "io_function", "remediation_class")
+        if any(
+            any(record.get(key) != first.get(key) for key in keys)
+            for record in records[1:]
+        ):
+            return None
+        if external or len(records) == 1:
+            return first
+        agreed = dict(first)
+        agreed["reasoning"] = (
+            "Multiple I/O candidates share this source line; "
+            "see the individual candidate evidence."
+        )
+        agreed["affected_symbols"] = []
+        return agreed
+
+    @staticmethod
+    def _parse_io_metadata_key(
+        key: str,
+    ) -> Optional[Tuple[str, int, bool]]:
+        """Return ``(file, line, precise)`` for a legacy or precise I/O key."""
+        parts = key.rsplit(":", 4)
+        if (
+            len(parts) == 5
+            and parts[1].isdigit()
+            and parts[2].isdigit()
+            and parts[3].isdigit()
+            and parts[4]
+        ):
+            return parts[0], int(parts[1]), True
+        if ":" not in key:
+            return None
+        file_path, line_str = key.rsplit(":", 1)
+        if file_path and line_str.isdigit():
+            return file_path, int(line_str), False
+        return None
+
+    def _iter_io_migration_records(self) -> List[Tuple[str, int, Dict[str, Any]]]:
+        """Yield each I/O metadata record once for migration analysis.
+
+        Precise keys are preferred. A legacy ``file:line`` key is used only
+        when that line has no precise record, so the same call is not
+        processed twice.
+        """
+        precise_lines = set()
+        records: List[Tuple[str, int, Dict[str, Any]]] = []
+        legacy: List[Tuple[str, int, Dict[str, Any]]] = []
+        for key, metadata in self.io_metadata_map.items():
+            parsed = self._parse_io_metadata_key(key)
+            if parsed is None:
+                continue
+            file_path, line_num, precise = parsed
+            if precise:
+                precise_lines.add((file_path, line_num))
+                records.append((file_path, line_num, metadata))
+            else:
+                legacy.append((file_path, line_num, metadata))
+        for file_path, line_num, metadata in legacy:
+            if (file_path, line_num) not in precise_lines:
+                records.append((file_path, line_num, metadata))
+        return records
+
+    def _metadata_paths(self, file_path: str) -> List[str]:
+        """Return unambiguous path forms for one source file."""
+        import os
+
+        paths = [file_path]
+        try:
+            relative = os.path.relpath(file_path)
+        except ValueError:
+            relative = file_path
+        if relative not in paths:
+            paths.append(relative)
+        root = getattr(self, "root_path", None)
+        if root:
+            try:
+                rooted = os.path.relpath(file_path, root)
+            except ValueError:
+                rooted = file_path
+            if rooted not in paths:
+                paths.append(rooted)
+        return paths
+
+    def _io_records_by_line(self) -> Dict[Tuple[str, int], List[Dict[str, Any]]]:
+        """Index precise I/O metadata by the stored source path and line."""
+        cached = getattr(self, "_io_line_index", None)
+        if cached is not None:
+            return cached
+        index: Dict[Tuple[str, int], List[Dict[str, Any]]] = {}
+        for key, metadata in self.io_metadata_map.items():
+            parsed = self._parse_io_metadata_key(key)
+            if parsed is None or not parsed[2]:
+                continue
+            file_path, line_num, _precise = parsed
+            index.setdefault((file_path, line_num), []).append(metadata)
+        self._io_line_index = index
+        return index
+
+    def _line_io_records(self, file_path: str, line_num: int) -> List[Dict[str, Any]]:
+        """Return precise I/O metadata records stored for one source line."""
+        index = self._io_records_by_line()
+        records: List[Dict[str, Any]] = []
+        seen = set()
+        for path in self._metadata_paths(file_path):
+            for metadata in index.get((path, line_num), []):
+                marker = id(metadata)
+                if marker not in seen:
+                    seen.add(marker)
+                    records.append(metadata)
+        return records
+
+    def _attach_io_metadata_for_function(
+        self,
+        finding: Finding,
+        file_path: str,
+        lines: Sequence[int],
+    ) -> bool:
+        """Attach function I/O metadata only when the function evidence agrees."""
+        records: List[Dict[str, Any]] = []
+        missing_shared = False
+        for line in lines:
+            line_records = self._line_io_records(file_path, line)
+            if not line_records:
+                continue
+            records.extend(line_records)
+            if self._agreed_io_metadata(line_records) is None:
+                missing_shared = True
+        external = any(
+            record.get("io_category") == "external_interface_risk"
+            for record in records
+        )
+        if not external:
+            # Formatted/raw-only functions keep the previous first-match attach.
+            for line in lines:
+                if self._attach_io_metadata_to_finding(finding, file_path, line):
+                    return True
+            return False
+        category_keys = ("io_category", "io_function", "remediation_class")
+        first = records[0] if records else None
+        categories_agree = bool(first) and all(
+            all(record.get(key) == first.get(key) for key in category_keys)
+            for record in records[1:]
+        )
+        if not records or missing_shared or not categories_agree:
+            return False
+        for line in lines:
+            if self._attach_io_metadata_to_finding(finding, file_path, line):
+                return True
+        return False
+
     def _attach_io_metadata_to_finding(self, finding: Finding, file_path: str, line_num: int) -> bool:
         """
         Attach I/O metadata to a finding if it exists for the given file:line.
@@ -2913,12 +3102,9 @@ Timing (ms):
         Returns:
             True if metadata was attached, False otherwise
         """
-        # Try different path formats
-        import os
+        # Associate metadata by the source path, not by basename alone.
         candidate_ids = [
-            f"{file_path}:{line_num}",
-            f"{os.path.relpath(file_path)}:{line_num}",
-            f"{os.path.basename(file_path)}:{line_num}",
+            f"{path}:{line_num}" for path in self._metadata_paths(file_path)
         ]
         
         # Normalize paths (handle both / and \)
@@ -3147,17 +3333,43 @@ Timing (ms):
         # Add I/O metadata if present (look up in mapping)
         # Try both candidate-based ID and response.id (which is the canonical identifier)
         candidate_id = None
+        precise_id = None
         if candidate:
             candidate_id = f"{candidate.file}:{candidate.line}"
+            if candidate.col_start is not None and candidate.col_end is not None:
+                precise_id = (
+                    f"{candidate.file}:{candidate.line}:"
+                    f"{candidate.col_start}:{candidate.col_end}:"
+                    f"{candidate.symbol}"
+                )
         
         # Also try response.id directly (canonical format)
         response_id = response.id if hasattr(response, 'id') else None
         
-        # Check both IDs in the metadata map
+        # Prefer the call-site record. Fall back to a line record only when
+        # that shared record was published because the line evidence agrees.
         metadata = None
-        if candidate_id and candidate_id in self.io_metadata_map:
+        if precise_id and precise_id in self.io_metadata_map:
+            metadata = self.io_metadata_map[precise_id]
+        elif (
+            candidate is not None
+            and (
+                candidate.discovery_method == "io_boundary"
+                or (candidate.symbol_role or "").startswith("io_boundary")
+            )
+            and candidate_id
+            and candidate_id in self.io_metadata_map
+        ):
             metadata = self.io_metadata_map[candidate_id]
-        elif response_id and response_id in self.io_metadata_map:
+        elif (
+            candidate is not None
+            and (
+                candidate.discovery_method == "io_boundary"
+                or (candidate.symbol_role or "").startswith("io_boundary")
+            )
+            and response_id
+            and response_id in self.io_metadata_map
+        ):
             metadata = self.io_metadata_map[response_id]
         
         if metadata:
