@@ -11,6 +11,25 @@ currently **1.3**.
 
 ## Unreleased
 
+- Analyze registered `ioctl()` calls as external-interface review candidates
+  when the interface data argument has established time-bearing evidence
+  (issue #45). Recognition is limited to complete single-line calls and
+  inspects only the optional data argument. Direct `time_t` declarations,
+  visible typedef aliases, known catalog time types, supported function
+  parameters, and call-site assignment evidence can establish that review
+  context. The candidate asks for interface-contract review and does not
+  assert that the interface is defective. Request names are contextual only.
+  Ordinary `ioctl()` calls without time-bearing data arguments are not
+  flagged. Declaration lists, local shadowing, and `time()` assignment
+  provenance are resolved at the call site. Assignment evidence requires a
+  complete scalar `time()` value stored in a compatible scalar destination
+  and is omitted after a later modification, a Boolean conversion, or when
+  unresolved control flow makes that association uncertain. Mixed
+  conditional type evidence is qualified rather than treated as
+  unconditional. Multiline calls, request decoding, wrapper functions,
+  structure-field propagation, general expression evaluation, and general
+  control-flow analysis remain unsupported. Device and driver
+  representation compatibility still requires engineering review.
 - Search the complete decoded contents of each eligible source file during
   I/O file selection (issue #43). The I/O prescan no longer stops at a fixed
   8,192-character prefix, so a recognized I/O call can select a file wherever

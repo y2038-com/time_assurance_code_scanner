@@ -580,6 +580,59 @@ the existing publication score threshold. Selecting every eligible file that
 contains a recognized call does not guarantee detection of every possible
 time-related I/O vulnerability.
 
+## External-interface example
+
+```c
+time_t timestamp;
+ioctl(fd, SET_DEVICE_TIME, &timestamp);
+```
+
+`ioctl` is the currently registered external-interface function. TACS
+examines complete single-line calls and classifies only the optional data
+argument. A review candidate is published when that argument has established
+time-bearing evidence, such as a local `time_t` declaration, a typedef alias
+visible in the translation unit, a known catalog time type, a supported
+function parameter, or a call-site assignment already recognized by earlier
+discovery. Simple pointer identifiers, scalar identifiers, parenthesized
+address expressions, and simple pointer casts are supported when the
+underlying operand already has that evidence. A local assignment or
+initializer establishes review evidence only when the complete expression
+is a scalar `time()` value assigned to a compatible integer or time scalar,
+optionally with a compatible non-pointer cast. Comparisons, arithmetic,
+Boolean combinations, Boolean destinations or casts, and a pointer cast of
+the scalar return do not establish that evidence. A later ordinary assignment, increment, or
+compound modification invalidates assignment-derived evidence.
+Declaration-based evidence is independent of later value changes. The
+review text distinguishes assignment provenance from the declared type.
+
+The candidate uses the external-interface risk category and asks for review
+of the request ABI and device or driver representation, including width,
+signedness, epoch, range, structure layout, and byte order. It does not
+assert that the interface is defective. A 64-bit local `time_t` does not
+establish interface compatibility, and a 32-bit local `time_t` does not by
+itself establish a defect. Request names are not classification evidence.
+
+The current analysis does not decode platform request encodings, follow
+wrapper functions such as `xioctl`, analyze multiline calls, or propagate
+structure fields. Declaration evidence is limited to bounded single-line
+forms and the enclosing function. Local declarations and typedefs shadow
+outer names, and unsupported or ambiguous scope is omitted. An unbraced
+loop body does not reuse an outer time-bearing name that the loop header
+redeclares, and an unsupported inner declaration such as a C++ reference
+shadows outer evidence. A local typedef is visible only after its
+declaration and only for the remainder of its scope. Pointer typedefs keep
+their pointer shape, including pointer shape established by a retained
+header alias definition. An address-of a pointer typedef is omitted. Conflicting conditional declarations or typedefs are
+not treated as an unconditional type conclusion. Both conditional
+compilation branches are examined, but assignment-derived evidence is not
+combined across mutually exclusive branches or carried out of a runtime
+control statement that may not execute. Status-returning time functions
+such as `clock_gettime` do not by themselves establish a time-bearing
+scalar. The analysis does not evaluate preprocessor conditions, perform
+general control-flow or data-flow analysis, or resolve every C++ type
+form. Establishing the actual device and driver contract remains an
+engineering review task.
+
 ## Formatted I/O example
 
 ```c
