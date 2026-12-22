@@ -148,6 +148,10 @@ class ScanningPipeline:
         self.io_check_literal_widths = io_check_literal_widths
         self.io_score_weights = None  # Use defaults
         
+        # Internal Issue #64 evidence. Not part of the public report schema.
+        self._semantic_evidence_by_function: Dict[str, List[Any]] = {}
+        self._non_epoch_review_function_ids: Set[str] = set()
+
         # Load environment configuration
         self.environment_config = self._load_environment_config()
         
@@ -508,6 +512,8 @@ class ScanningPipeline:
         )
         
         session.log_message("INFO", f"Starting scan {session.scan_id}")
+        self._semantic_evidence_by_function = {}
+        self._non_epoch_review_function_ids = set()
         
         # Store session for later access
         self.session = session
@@ -1044,10 +1050,71 @@ class ScanningPipeline:
             if f.y2038_issue == Y2038Issue.NO:
                 if self.detect_y2106 and getattr(f, "y2106_issue", None) == Y2038Issue.YES:
                     filtered.append(f)
+                elif ScanningPipeline._retains_non_epoch_review(self, f):
+                    filtered.append(f)
                 # else: drop safe (no issue)
                 continue
             filtered.append(f)
         return filtered
+
+    def _attach_semantic_evidence(self, functions: List[FunctionBody]) -> None:
+        """Attach bounded semantic facts to function payloads."""
+        from tacs.core.time_semantics import (
+            analyze_function_semantics,
+            function_has_retention_concern,
+            prompt_facts,
+        )
+
+        for func in functions:
+            evidence = analyze_function_semantics(
+                func.body or "",
+                start_line=func.start_line or 1,
+                environment_config=self.environment_config,
+            )
+            self._semantic_evidence_by_function[func.function_id] = evidence
+            self._non_epoch_review_function_ids.discard(func.function_id)
+            if function_has_retention_concern(evidence):
+                self._non_epoch_review_function_ids.add(func.function_id)
+            facts = prompt_facts(evidence)
+            additions = dict(func.context_additions or {})
+            if facts:
+                additions["semantic_evidence"] = facts
+                additions["semantic_evidence_complete"] = len(evidence) <= len(facts)
+            if additions:
+                func.context_additions = additions
+
+    def _apply_assessment_consistency(
+        self,
+        analyses: List[FunctionAnalysis],
+        functions: List[FunctionBody],
+    ) -> None:
+        """Preserve named model verdicts and explain retained non-epoch reviews."""
+        from tacs.core.time_semantics import apply_consistency_checks
+
+        functions_by_id = {function.function_id: function for function in functions}
+        for analysis in analyses:
+            function = functions_by_id.get(getattr(analysis, "function_id", None))
+            if function is None or analysis.function_id != function.function_id:
+                continue
+            evidence = self._semantic_evidence_by_function.get(function.function_id) or []
+            apply_consistency_checks(
+                analysis,
+                evidence,
+                detect_y2106=self.detect_y2106,
+                environment_config=self.environment_config,
+            )
+
+    def _retains_non_epoch_review(self, finding: Finding) -> bool:
+        retain_ids = getattr(self, "_non_epoch_review_function_ids", set()) or set()
+        function_id = getattr(finding, "function_id", None)
+        if not function_id or function_id not in retain_ids:
+            return False
+        if finding.y2038_issue != Y2038Issue.NO:
+            return False
+        y2106 = getattr(finding, "y2106_issue", None)
+        if self.detect_y2106 and y2106 not in (None, Y2038Issue.NO):
+            return False
+        return True
     
     def _run_function_first_analysis(
         self,
@@ -1116,6 +1183,7 @@ class ScanningPipeline:
         root_for_ids = getattr(self.function_analyzer, "root_path", None) or ""
         if root_for_ids:
             functions = attach_candidate_ids_to_functions(functions, candidates, root_for_ids)
+        self._attach_semantic_evidence(functions)
         StatusLogger.timestamped_print(
             f"Extracted {_format_count(len(functions), 'function')} containing candidates"
         )
@@ -1316,6 +1384,10 @@ class ScanningPipeline:
                 prompt=prompt_parts,
                 response=response_data
             )
+
+            # Session retains the provider response. Named verdicts are not
+            # rewritten from bounded lexical evidence.
+            self._apply_assessment_consistency(analyses, batch_functions)
             
             # Convert analyses to findings
             batch_findings = self._convert_analyses_to_findings(analyses, batch_functions)
@@ -1786,6 +1858,7 @@ class ScanningPipeline:
                 original_function_id=original_function.original_function_id,
                 part_number=original_function.part_number,
             )
+            self._attach_semantic_evidence([enriched_function])
             enriched_functions.append(enriched_function)
             function_to_findings[function_id] = func_findings
         
@@ -1852,6 +1925,7 @@ class ScanningPipeline:
                 prompt=prompt_parts,
                 response=response_data
             )
+            self._apply_assessment_consistency(analyses, batch_functions)
             
             # Convert analyses to findings, replacing original abstain findings
             for analysis, function in zip(analyses, batch_functions):
@@ -2092,6 +2166,7 @@ class ScanningPipeline:
                     prompt=prompt_parts,
                     response=response_data
                 )
+                self._apply_assessment_consistency(analyses, batch_functions)
                 
                 # Convert analyses to findings, replacing original abstain findings
                 for analysis, function in zip(analyses, batch_functions):

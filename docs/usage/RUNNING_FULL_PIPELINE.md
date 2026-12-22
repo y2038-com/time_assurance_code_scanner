@@ -56,6 +56,13 @@ The scanner can detect both Y2038 and Y2106 issues when the `--detect-y2106` fla
 - **Y2038 issues**: 32-bit signed `time_t` overflow on January 19, 2038
 - **Y2106 issues**: 32-bit unsigned `time_t` overflow on February 7, 2106
 
+Named Y2038 and Y2106 verdicts apply to established Unix-epoch
+representations. Relative-duration narrowing and wrapping monotonic counters
+are review concerns, not named epoch rollovers. Bounded semantic evidence
+supplied to the model is advisory and does not automatically rewrite a named
+verdict. See the theory of operation for the distinction between `no` and
+`abstain`, and for retention of those non-epoch review findings.
+
 By default, only Y2038 issues are detected. When `--detect-y2106` is enabled:
 - The scanner classifies findings with `issue_type` (y2038, y2106, both, none, abstain)
 - Findings include both `y2038_issue` and `y2106_issue` classifications

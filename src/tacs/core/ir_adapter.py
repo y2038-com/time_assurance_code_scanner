@@ -246,6 +246,18 @@ class IRAdapter:
             )
             candidates.extend(narrowing_candidates)
 
+            # Bounded Issue #64 representation candidates and description repair.
+            issue64_candidates = self._scan_for_issue64_representations(
+                root_path,
+                include_patterns,
+                exclude_patterns,
+                environment_config,
+            )
+            candidates.extend(issue64_candidates)
+            self._enrich_issue64_candidate_descriptions(
+                candidates, environment_config
+            )
+
             # One-hop direct-callee time propagation (issue #57)
             propagated = self._scan_for_callee_propagation(
                 root_path,
@@ -470,6 +482,64 @@ class IRAdapter:
                 f"  Found {len(all_matches)} local time-narrowing site(s)"
             )
         return narrowing_matches_to_candidates(all_matches)
+
+    def _scan_for_issue64_representations(
+        self,
+        root_path: str,
+        include_patterns: List[str] = None,
+        exclude_patterns: List[str] = None,
+        environment_config: Optional[Dict[str, Any]] = None,
+    ) -> List[Candidate]:
+        """Emit bounded duration, monotonic, parameter, and unknown conversions."""
+        from tacs.core.path_utils import canonical_source_path
+        from tacs.core.time_semantics import scan_additional_candidates
+
+        files = self._get_files(
+            root_path,
+            resolved_include_patterns(include_patterns),
+            exclude_patterns or [],
+            self.max_file_size,
+        )
+        found: List[Candidate] = []
+        for file_path in files:
+            try:
+                with open(file_path, "r", encoding="utf-8", errors="ignore") as handle:
+                    content = handle.read()
+            except Exception as exc:
+                StatusLogger.timestamped_warning(f"Could not read {file_path}: {exc}")
+                continue
+            rel = canonical_source_path(str(file_path)) or str(file_path)
+            for item in scan_additional_candidates(
+                content, rel, environment_config=environment_config
+            ):
+                found.append(
+                    Candidate(
+                        file=item["file"],
+                        line=int(item["line"]),
+                        symbol=item["symbol"],
+                        one_line_snippet=item["one_line_snippet"],
+                        risk=item["risk"],
+                        description=item["description"],
+                        discovery_method=item["discovery_method"],
+                        rule_id=None,
+                    )
+                )
+        return found
+
+    def _enrich_issue64_candidate_descriptions(
+        self,
+        candidates: List[Candidate],
+        environment_config: Optional[Dict[str, Any]],
+    ) -> None:
+        from tacs.core.time_semantics import enrich_candidate_description
+
+        for candidate in candidates:
+            candidate.description = enrich_candidate_description(
+                symbol=candidate.symbol,
+                snippet=candidate.one_line_snippet or "",
+                description=candidate.description or "",
+                environment_config=environment_config,
+            )
 
     def _scan_for_callee_propagation(
         self,

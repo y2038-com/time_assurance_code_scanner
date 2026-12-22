@@ -1194,6 +1194,13 @@ Classification totals can still reflect dropped safe results in scan
 statistics. When `--detect-y2106` is enabled, a finding whose Y2106 issue is
 `yes` is retained even if the Y2038 issue is `no`.
 
+An established relative-duration or monotonic-counter concern can also be
+retained when both named epoch-rollover verdicts are `no`. That retention is
+based on internal semantic evidence for the function, not on model explanation
+text. A `no` verdict means the named epoch rollover is not established. It does
+not mean the operation is safe from every time-representation limit. `abstain`
+means the available evidence is insufficient for a named yes or no.
+
 ---
 
 # Y2038 and Y2106
@@ -1213,7 +1220,28 @@ A 32-bit **unsigned** Unix-seconds representation wraps in February 2106.
 
 This distinction matters because changing a representation from signed
 32-bit to unsigned 32-bit can postpone the failure without eliminating the
-underlying width limitation.
+underlying width limitation. Narrowing established Unix seconds to `uint32_t`
+is therefore a Y2106 concern when that destination is the limiting
+representation. The same conversion is not a Y2038 finding solely because the
+value crosses the signed 32-bit boundary. If the upstream `time_t` is already
+signed 32-bit, an unsigned destination does not remove that upstream Y2038
+limitation.
+
+Relative durations and wrapping monotonic counters are different concerns.
+A millisecond duration stored in `uint32_t`, or a 32-bit tick counter that
+wraps with uptime, is not a Unix-epoch rollover. Widening the current counter
+sample does not reconstruct earlier wraps. A `timespec` or `timeval` object
+does not by itself establish either an epoch or a duration. When the epoch,
+unit, or absolute-versus-relative meaning cannot be established, TACS keeps
+the site reviewable without inventing a named calendar rollover.
+
+Deterministic analysis records only locally established facts. It does not
+prove complete rollover readiness, and it does not confirm every
+representation semantic in the scanned program. Those bounded facts are
+advisory evidence for classification. They do not automatically replace a
+named model verdict. Function-level assessments still summarize a whole
+function, so a function with more than one time operation can carry more
+than one independent concern.
 
 Y2106 analysis is therefore opt-in and uses the same general pipeline, with the
 environment model and LLM context expanded to include unsigned-32-bit rollover

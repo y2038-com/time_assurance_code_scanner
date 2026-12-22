@@ -618,6 +618,8 @@ class LocalNarrowingScanner:
         self._apply_external_seeds(
             time_locals, local_types, externally_time_derived_parameters
         )
+        self._seed_scalar_time_parameters(masked_body, time_locals, local_types)
+        writes: Dict[str, List[int]] = {}
 
         # First pass: declarations, assignments, provenance, guards.
         offset = 0
@@ -632,9 +634,18 @@ class LocalNarrowingScanner:
                 local_types,
                 field_types,
                 guards,
+                writes,
             )
 
-        # Second pass: narrowing sites.
+        # Second pass: narrowing sites. Conditional lines are recorded so a
+        # guard that is visible in only one preprocessor branch is not treated
+        # as established for every compilation.
+        conditional_lines = _conditional_line_numbers(body_lines, start_idx + 1)
+        self._guard_body_lines = mask_non_code(body_text).splitlines()
+        self._guard_start_line = start_idx + 1
+        self._guard_conditional_indexes = {
+            line_no - (start_idx + 1) for line_no in conditional_lines
+        }
         matches: List[NarrowingMatch] = []
         offset = 0
         for rel_i, raw_line in enumerate(body_lines):
@@ -653,6 +664,8 @@ class LocalNarrowingScanner:
                     local_types=local_types,
                     field_types=field_types,
                     guards=guards,
+                    writes=writes,
+                    conditional_lines=conditional_lines,
                 )
             )
         return matches
@@ -665,6 +678,7 @@ class LocalNarrowingScanner:
         local_types: Dict[str, TypeRepr],
         field_types: Dict[str, TypeRepr],
         guards: Dict[str, List[str]],
+        writes: Optional[Dict[str, List[int]]] = None,
     ) -> None:
         cleaned = masked_line.strip()
         if not cleaned:
@@ -672,7 +686,22 @@ class LocalNarrowingScanner:
 
         for match in _BOUND_COMPARE.finditer(masked_line):
             var = match.group("var")
-            guards.setdefault(var, []).append(match.group(0).strip())
+            guards.setdefault(var, []).append(f"{line_number}:{match.group(0).strip()}")
+        for match in re.finditer(
+            r"\b(?P<var>[A-Za-z_]\w*)\s*<\s*0\b", masked_line
+        ):
+            guards.setdefault(match.group("var"), []).append(
+                f"{line_number}:{match.group(0).strip()}"
+            )
+        if writes is not None:
+            for match in re.finditer(
+                r"\b(?P<var>[A-Za-z_]\w*)\s*(?:\+\+|--|(?:\+|-|\*|/)?=)|"
+                r"(?:\+\+|--)\s*(?P<var2>[A-Za-z_]\w*)",
+                masked_line,
+            ):
+                written = match.group("var") or match.group("var2")
+                if written:
+                    writes.setdefault(written, []).append(line_number)
 
         # Declarations with optional initializer.
         for match in _DECL_ASSIGN.finditer(masked_line):
@@ -847,6 +876,8 @@ class LocalNarrowingScanner:
         local_types: Dict[str, TypeRepr],
         field_types: Dict[str, TypeRepr],
         guards: Dict[str, List[str]],
+        writes: Optional[Dict[str, List[int]]] = None,
+        conditional_lines: Optional[Set[int]] = None,
     ) -> List[NarrowingMatch]:
         out: List[NarrowingMatch] = []
         snippet = raw_line.rstrip("\n")
@@ -860,6 +891,8 @@ class LocalNarrowingScanner:
             if dest_type in self._time_types:
                 continue
             if dest_type in {"void", "const", "volatile"}:
+                continue
+            if self._cast_is_guard_expression_only(masked_line, match.group(0)):
                 continue
             src = time_locals[src_name]
             dest = resolve_type_repr(
@@ -878,7 +911,15 @@ class LocalNarrowingScanner:
                     continue
             if kind == "unknown":
                 continue
-            guarded, guard_ev = self._guard_info(src_name, guards)
+            guarded, guard_ev = self._guard_info(
+                src_name,
+                guards,
+                conversion_line=line_number,
+                writes=writes,
+                conditional_lines=conditional_lines,
+                dest_width=dest.bits,
+                dest_signedness=dest.signedness,
+            )
             risk = "medium" if guarded else "high"
             col_start = match.start(1)  # start of type inside parens-ish; use cast start
             col_start = match.start()
@@ -953,7 +994,15 @@ class LocalNarrowingScanner:
                 src.type_repr.bits is None or dest.bits is None
             ):
                 continue
-            guarded, guard_ev = self._guard_info(src_name, guards)
+            guarded, guard_ev = self._guard_info(
+                src_name,
+                guards,
+                conversion_line=line_number,
+                writes=writes,
+                conditional_lines=conditional_lines,
+                dest_width=dest.bits,
+                dest_signedness=dest.signedness,
+            )
             risk = "medium" if guarded else "high"
             description = self._build_description(
                 src=src,
@@ -1028,7 +1077,15 @@ class LocalNarrowingScanner:
             kind, unresolved = classify_conversion(src.type_repr, dest_repr)
             if kind not in {"width_reduction", "both", "signedness_change"}:
                 continue
-            guarded, guard_ev = self._guard_info(src_name, guards)
+            guarded, guard_ev = self._guard_info(
+                src_name,
+                guards,
+                conversion_line=line_number,
+                writes=writes,
+                conditional_lines=conditional_lines,
+                dest_width=dest_repr.bits,
+                dest_signedness=dest_repr.signedness,
+            )
             risk = "medium" if guarded else "high"
             description = self._build_description(
                 src=src,
@@ -1069,12 +1126,119 @@ class LocalNarrowingScanner:
             )
         return out
 
+    def _seed_scalar_time_parameters(
+        self,
+        masked_body: str,
+        time_locals: Dict[str, TimeLocal],
+        local_types: Dict[str, TypeRepr],
+    ) -> None:
+        """Seed scalar time_t parameters. Pointer parameters stay unseeded."""
+        brace = masked_body.find("{")
+        header = masked_body[:brace] if brace >= 0 else masked_body[:400]
+        open_paren = header.find("(")
+        close_paren = header.rfind(")")
+        if open_paren < 0 or close_paren <= open_paren:
+            return
+        params = header[open_paren + 1 : close_paren]
+        type_alt = "|".join(re.escape(name) for name in sorted(self._time_types, key=len, reverse=True))
+        if not type_alt:
+            return
+        for match in re.finditer(
+            rf"\b(?:{type_alt})\s+(?!\*)(?P<name>[A-Za-z_]\w*)\b",
+            params,
+        ):
+            name = match.group("name")
+            type_name = match.group(0).split()[0]
+            trepr = resolve_type_repr(
+                type_name,
+                environment_config=self.environment_config,
+                time_t_aliases=self.time_t_aliases,
+            )
+            local_types[name] = trepr
+            time_locals[name] = TimeLocal(
+                name=name,
+                type_repr=trepr,
+                provenance=f"{type_name} parameter",
+                decl_line=None,
+                time_semantic="time_t_value",
+            )
+
     @staticmethod
+    def _cast_is_guard_expression_only(masked_line: str, cast_text: str) -> bool:
+        """True when a cast appears only inside an if-condition comparison."""
+        if_match = re.search(r"\bif\s*\((.*)\)", masked_line)
+        if not if_match or cast_text not in if_match.group(1):
+            return False
+        assigned = re.search(r"(?<![=!<>])=(?!=)", masked_line)
+        return assigned is None
+
     def _guard_info(
-        var_name: str, guards: Dict[str, List[str]]
+        self,
+        var_name: str,
+        guards: Dict[str, List[str]],
+        *,
+        conversion_line: Optional[int] = None,
+        writes: Optional[Dict[str, List[int]]] = None,
+        conditional_lines: Optional[Set[int]] = None,
+        dest_width: Optional[int] = None,
+        dest_signedness: Optional[str] = None,
     ) -> Tuple[bool, str]:
-        evidence = guards.get(var_name) or []
+        from tacs.core.time_semantics import conversion_guard_status
+
+        body_lines = getattr(self, "_guard_body_lines", None)
+        start_line = getattr(self, "_guard_start_line", None)
+        if body_lines is not None and start_line is not None and conversion_line is not None:
+            return conversion_guard_status(
+                body_lines,
+                var_name=var_name,
+                dest_width=dest_width,
+                dest_signedness=dest_signedness,
+                conversion_index=conversion_line - start_line,
+                conditional_lines=getattr(self, "_guard_conditional_indexes", set()),
+            )
+        return LocalNarrowingScanner._legacy_guard_info(
+            var_name,
+            guards,
+            conversion_line=conversion_line,
+            writes=writes,
+            conditional_lines=conditional_lines,
+        )
+
+    @staticmethod
+    def _legacy_guard_info(
+        var_name: str,
+        guards: Dict[str, List[str]],
+        *,
+        conversion_line: Optional[int] = None,
+        writes: Optional[Dict[str, List[int]]] = None,
+        conditional_lines: Optional[Set[int]] = None,
+    ) -> Tuple[bool, str]:
+        raw = guards.get(var_name) or []
+        evidence: List[str] = []
+        conditional_evidence: List[str] = []
+        conditional = conditional_lines or set()
+        for item in raw:
+            line_no = None
+            text = item
+            if ":" in item and item.split(":", 1)[0].isdigit():
+                line_no = int(item.split(":", 1)[0])
+                text = item.split(":", 1)[1]
+            if conversion_line is not None and line_no is not None and line_no >= conversion_line:
+                continue
+            if (
+                conversion_line is not None
+                and line_no is not None
+                and writes
+                and any(line_no < written < conversion_line for written in writes.get(var_name, []))
+            ):
+                continue
+            if line_no is not None and line_no in conditional:
+                conditional_evidence.append(text)
+                continue
+            evidence.append(text)
         if not evidence:
+            if conditional_evidence:
+                return False, "conditional/uncertain: " + "; ".join(conditional_evidence)
             return False, ""
         joined = "; ".join(evidence)
         has_upper = any(
@@ -1088,11 +1252,28 @@ class LocalNarrowingScanner:
         )
         if has_upper and has_lower:
             return True, joined
+        # Unsigned destinations also need a demonstrated non-negative source.
+        # A lone MAX/MIN token is not enough; the caller still requires the
+        # comparison to name this variable.
+        has_nonnegative = any(
+            re.search(rf"\b{re.escape(var_name)}\s*<\s*0\b", e) for e in evidence
+        )
+        has_uint_upper = any(
+            re.search(r"(?:UINT32_MAX|4294967295)", e, re.IGNORECASE) for e in evidence
+        )
+        if has_nonnegative and has_uint_upper:
+            return True, joined
         # One-sided / insufficient: record evidence but do not treat as guarded.
+        if conditional_evidence:
+            return False, (
+                "conditional/uncertain: "
+                + "; ".join(conditional_evidence)
+                + f"; insufficient/one-sided: {joined}"
+            )
         return False, f"insufficient/one-sided: {joined}"
 
-    @staticmethod
     def _build_description(
+        self,
         *,
         src: TimeLocal,
         dest: TypeRepr,
@@ -1110,17 +1291,64 @@ class LocalNarrowingScanner:
             "Potential time-representation narrowing: "
             f"time-derived {src_bits} {src.type_repr.type_name} '{src.name}' "
             f"({src.provenance}) converted via {destination} "
-            f"to {dest_bits} {dest.type_name} ({kind}). "
-            "May produce an incorrect value after the signed 32-bit Unix-time "
-            "boundary; review candidate, not a confirmed defect."
+            f"to {dest_bits} {dest.type_name} ({kind}). ",
+            self._representation_limit_text(src, dest),
         ]
         if guarded:
-            parts.append(f" Visible range check present ({guard_evidence}).")
+            parts.append(
+                " Visible range check rejects some out-of-range values before the "
+                f"conversion ({guard_evidence}); rejection is not unrestricted "
+                "rollover readiness."
+            )
         elif guard_evidence:
             parts.append(f" Partial range evidence ({guard_evidence}).")
         if unresolved:
             parts.append(" Unresolved: " + "; ".join(unresolved) + ".")
         return "".join(parts)
+
+    @staticmethod
+    def _representation_limit_text(src: TimeLocal, dest: TypeRepr) -> str:
+        semantic = src.time_semantic or "time_related_unknown"
+        if semantic in {"unix_epoch_seconds", "absolute_utc_seconds", "time_t_value"}:
+            if dest.bits == 32 and dest.signedness == "unsigned":
+                return (
+                    "Unsigned 32-bit Unix seconds remain representable through "
+                    "2106-02-07 06:28:15 UTC; review candidate, not a confirmed defect."
+                )
+            if dest.bits == 32 and dest.signedness == "signed":
+                return (
+                    "Signed 32-bit Unix seconds cannot represent timestamps after "
+                    "2038-01-19 03:14:07 UTC; review candidate, not a confirmed defect."
+                )
+        if semantic == "time_related_unknown":
+            return (
+                "Time-related narrowing whose epoch or unit is not fully established; "
+                "review candidate, not a confirmed defect."
+            )
+        return (
+            "May produce an incorrect narrowed time representation; "
+            "review candidate, not a confirmed defect."
+        )
+
+
+def _conditional_line_numbers(body_lines: Sequence[str], start_line: int) -> Set[int]:
+    """Return absolute lines that sit inside a preprocessor conditional."""
+    conditional: Set[int] = set()
+    depth = 0
+    for offset, raw_line in enumerate(body_lines):
+        line_no = start_line + offset
+        stripped = raw_line.lstrip()
+        if re.match(r"#\s*(?:if|ifdef|ifndef)\b", stripped):
+            depth += 1
+            conditional.add(line_no)
+            continue
+        if re.match(r"#\s*endif\b", stripped):
+            conditional.add(line_no)
+            depth = max(0, depth - 1)
+            continue
+        if depth > 0 or re.match(r"#\s*(?:elif|else)\b", stripped):
+            conditional.add(line_no)
+    return conditional
 
 
 def narrowing_matches_to_candidates(
