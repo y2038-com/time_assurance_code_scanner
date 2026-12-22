@@ -22,6 +22,7 @@ from tacs.core.llm_errors import (
 )
 from tacs.core.schema import Candidate, LLMResponse, Y2038Issue, SeverityLevel
 from tacs.core.status_logger import StatusLogger, format_count
+from tacs.core.time_semantics import representation_prompt_rules
 from tacs.core.llm_prompt import LLMPromptParts, format_untrusted_user_payload
 from tacs.core.llm_response import strip_optional_code_fence
 from tacs.llm.env import (
@@ -489,11 +490,7 @@ class LLMClient:
             f"With complete file context, you should be able to make confident decisions. "
             f"Only answer abstain if the code is genuinely ambiguous even with full context.\n\n"
             f"{self._build_environment_rules()}\n\n"
-            f"CRITICAL FOR ILP32 WITH 64-BIT TIME_T:\n"
-            f"Even if time_t is 64-bit, narrowing patterns ARE Y2038/Y2106 risks:\n"
-            f"- Explicit casts: (int32_t)time_value, (int)time(NULL), (long)timestamp (if long is 32-bit) → classify as 'yes'\n"
-            f"- Implicit narrowing: int32_t x = time_value; int y = time(NULL); → classify as 'yes'\n"
-            f"- These patterns lose precision and can cause Y2038/Y2106 issues when the narrowed value is used\n"
+            f"{representation_prompt_rules(detect_y2106=bool(getattr(self, 'detect_y2106', False)))}\n"
         )
 
         prompt = f"{system_prompt}\n\nPass 3 Examples:\n"
@@ -720,15 +717,12 @@ int main() {
             f"The '>>>' lines mark the target code. "
             f"With the additional context, you should be able to make confident decisions.\n\n"
             f"DECISION CRITERIA:\n"
-            f"- YES: Direct time_t usage that could overflow in 2038 (arithmetic, storage, comparison) OR narrowing patterns in ILP32 with 64-bit time_t\n"
-            f"- NO: Safe usage (struct tm declarations, 64-bit platforms with no narrowing, non-time_t types)\n"
+            f"- YES: Established signed Unix-seconds usage that can fail before 2038\n"
+            f"- NO: Named Y2038 rollover is not established\n"
             f"- ABSTAIN: Only if genuinely ambiguous even with full function context\n\n"
-            f"CRITICAL FOR ILP32 WITH 64-BIT TIME_T:\n"
-            f"Even if time_t is 64-bit, narrowing patterns ARE Y2038/Y2106 risks:\n"
-            f"- Explicit casts: (int32_t)time_value, (int)time(NULL), (long)timestamp (if long is 32-bit) → classify as 'yes'\n"
-            f"- Implicit narrowing: int32_t x = time_value; int y = time(NULL); → classify as 'yes'\n"
-            f"- These patterns lose precision and can cause Y2038/Y2106 issues when the narrowed value is used\n\n"
-            f"Be decisive! Most cases should be YES or NO, not ABSTAIN.\n\n"
+            f"{representation_prompt_rules(detect_y2106=bool(getattr(self, 'detect_y2106', False)))}\n\n"
+            f"Prefer yes or no when the named representation is established. "
+            f"Abstain when the representation remains unknown.\n\n"
             f"{self._build_environment_rules()}"
         )
 
@@ -741,8 +735,8 @@ int main() {
         prompt += (
             "Classify every entry of the analysis data's 'candidates' array, each of "
             "which carries the widened context around the target line.\n"
-            "Be decisive! With full function context, you should be able to classify most cases as YES or NO.\n"
-            "Only use ABSTAIN for genuinely ambiguous cases where the context doesn't clarify the usage.\n\n"
+            "Prefer yes or no when the named representation is established.\n"
+            "Use ABSTAIN when the context still does not establish epoch, unit, or absolute-versus-relative meaning.\n\n"
         )
         prompt += self._response_format_rules()
 
@@ -834,16 +828,14 @@ int main() {
         system_prompt = (
             f"You are a C/C++ Y2038 auditor.\n"
             f"{self._untrusted_data_notice()}\n"
-            f"Be decisive - only answer abstain if the code is "
-            f"genuinely ambiguous. Most code should be classified as either yes (Y2038 risk) or no (safe).\n\n"
+            f"Classify yes only for an established named Y2038 rollover. "
+            f"Use no when that named rollover is not established. "
+            f"Abstain when epoch, unit, signedness, or absolute-versus-relative meaning cannot be established. "
+            f"A no verdict is not proof that the operation is free of every time-representation concern.\n\n"
             f"{self._build_environment_rules()}\n\n"
             f"The analysis data may list known time_t aliases under 'time_t_aliases'. "
             f"Treat any type named there the same as time_t.\n\n"
-            f"CRITICAL FOR ILP32 WITH 64-BIT TIME_T:\n"
-            f"Even if time_t is 64-bit, narrowing patterns ARE Y2038/Y2106 risks:\n"
-            f"- Explicit casts: (int32_t)time_value, (int)time(NULL) → classify as 'yes'\n"
-            f"- Implicit narrowing: int32_t x = time_value; → classify as 'yes'\n"
-            f"- Casts to 32-bit types in ILP32 (where long/int are 32-bit) → classify as 'yes'\n"
+            f"{representation_prompt_rules(detect_y2106=bool(getattr(self, 'detect_y2106', False)))}\n"
         )
 
         prompt = f"{system_prompt}\n\nExamples:\n"
@@ -1061,25 +1053,14 @@ reason as though the feature were missing, and do not let it alone carry a 'yes'
 CRITICAL: time_t signedness determines Y2038 vs Y2106 issues:
 - 32-bit SIGNED time_t: Y2038 issue (wraps in 2038) → classify as 'yes' for Y2038 risks
 - 32-bit UNSIGNED time_t: Y2106 issue (wraps in 2106) - NOT a Y2038 issue → classify as 'no' (unless Y2106 detection is enabled)
-- 64-bit time_t: No Y2038/Y2106 overflow issues, BUT narrowing patterns are still Y2038/Y2106 risks → see below
+- 64-bit time_t: the time_t object itself does not overflow in 2038 or 2106. A later narrowing conversion is a separate operation and must be classified from its established representation.
 
 CRITICAL FOR LP64 WITH 64-BIT TIME_T:
 - Arithmetic operations on 64-bit time_t are SAFE (no overflow before 2038 or 2106)
-- The ONLY Y2038/Y2106 risks are NARROWING PATTERNS (see below)
 - Do NOT flag arithmetic operations as Y2038 risks in LP64 configurations
 - Example: `time_t t = time(NULL); t = t + 2147483648;` → SAFE, classify as 'no'
 
-CRITICAL FOR ILP32 WITH 64-BIT TIME_T:
-Even though time_t is 64-bit (no overflow risk), narrowing patterns that reduce 64-bit time_t to 32-bit types ARE Y2038/Y2106 issues:
-1. **Explicit narrowing casts**: `(int32_t)time_value`, `(int)time(NULL)`, `(long)timestamp` (if long is 32-bit in ILP32)
-   → These lose precision and can cause Y2038/Y2106 issues if the narrowed value is used
-   → Classify as 'yes' for Y2038/Y2106 risk
-2. **Implicit narrowing assignments**: `int32_t x = time_value;`, `int y = time(NULL);`
-   → These implicitly cast 64-bit time_t to 32-bit, losing precision
-   → Classify as 'yes' for Y2038/Y2106 risk
-3. **Casts from 32-bit integers to time_t**: `time_t t = (time_t)int32_value;`
-   → While not directly narrowing, this can lose precision if the 32-bit value is large
-   → Evaluate based on context - if the 32-bit value could represent a time beyond 2038/2106, classify as 'yes'
+{representation_prompt_rules(detect_y2106=bool(getattr(self, "detect_y2106", False)))}
 
 CRITICAL CLASSIFICATION RULES:
 1. Only classify as 'yes' if ANY of these are true:
@@ -1094,12 +1075,10 @@ CRITICAL CLASSIFICATION RULES:
         * Large constants (>= 2^30) are high risk
         * Small constants can still overflow if used near the overflow date (2038 for signed, 2106 for unsigned)
         * Analyze context: if the code could run near 2038, even small additions can overflow
-   b) Narrowing pattern risk (ILP32 with 64-bit time_t):
-      - Architecture is ILP32 AND time_t is 64-bit
-      - Code contains explicit narrowing casts: `(int32_t)time_value`, `(int)time(NULL)`, `(long)timestamp` (if long is 32-bit)
-      - Code contains implicit narrowing: `int32_t x = time_value;`, `int y = time(NULL);`
-      - These patterns lose precision and can cause Y2038/Y2106 issues when the narrowed value is used
-      - Classify as 'yes' for Y2038/Y2106 risk
+   b) Narrowing of established Unix seconds:
+      - Classify Y2038 only when the narrowed Unix value is a signed 32-bit representation, or the upstream time_t is signed 32-bit
+      - Classify Y2106 only when the narrowed Unix value is an unsigned 32-bit representation
+      - Do not classify both solely because 64-bit time_t was narrowed to 32 bits
 
 2. Classify as 'no' if:
    - time_t is 64-bit AND architecture is LP64 (64-bit long/pointer) AND no narrowing patterns exist
@@ -1113,7 +1092,7 @@ CRITICAL CLASSIFICATION RULES:
      * Small constants (like +60, +3600) are generally safer but still need context - if used near overflow date, they can still overflow
    - In unsigned time_t environments: patterns checking for negative values (t < 0) are meaningless and should be 'no'
    - In unsigned time_t environments: arithmetic operations are Y2106 risks, not Y2038
-   - For ILP32 with 64-bit time_t: Only if NO narrowing patterns exist (64-bit time_t used safely without narrowing)
+   - For 64-bit time_t: when the value stays in a representation that covers the dates under review and no named Unix narrowing applies
 
 3. Classify as 'abstain' if:
    - The size or signedness listed above reads 'unknown', so the environment does not settle it
@@ -1127,7 +1106,8 @@ CRITICAL CLASSIFICATION RULES:
 REMEMBER: 'abstain' is PREFERRED over 'yes' when uncertain. False positives are worse than false negatives.
 SPECIAL NOTE: In unsigned time_t environments, negative value checks (t < 0) are always false and should be 'no', not 'yes'.
 
-All time-related types (time_t, timeval.tv_sec, timespec.tv_sec) use the same time_t type.
+time_t, timeval.tv_sec, and timespec.tv_sec share the configured time_t width and signedness.
+A timespec or timeval type alone does not establish a Unix epoch or a relative duration.
 """
 
         return context

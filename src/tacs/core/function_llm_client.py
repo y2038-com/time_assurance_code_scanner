@@ -30,6 +30,7 @@ from tacs.core.llm_errors import (
 from tacs.core.llm_prompt import LLMPromptParts, format_untrusted_user_payload
 from tacs.core.llm_response import strip_optional_code_fence
 from tacs.core.status_logger import StatusLogger
+from tacs.core.time_semantics import representation_prompt_rules
 
 
 class FunctionLLMClient:
@@ -464,16 +465,12 @@ CRITICAL DISTINCTIONS:
 - SAFE: Functions that don't use time_t or only use struct tm, hardware operations, etc.
 
 DECISION CRITERIA:
-- Y2038: Classify as YES if function contains signed time_t usage that WILL overflow BEFORE 2038 OR narrowing patterns in ILP32 with 64-bit time_t
-- Y2106: Classify as YES if function contains 32-bit unsigned time_t usage that WILL overflow in 2106 OR narrowing patterns in ILP32 with 64-bit time_t
-- NO: Function is safe (no time_t usage, 64-bit time_t with no narrowing, etc.)
-- ABSTAIN: Function is genuinely ambiguous even with full context (rare - only use when truly unclear)
+- Y2038: Classify as YES only for an established signed Unix-seconds limitation, including signed 32-bit time_t or an unguarded narrowing of Unix seconds to a signed 32-bit destination
+- Y2106: Classify as YES only for an established unsigned 32-bit Unix-seconds limitation
+- NO: Named epoch rollover is not established for this function. A no verdict is not proof that the operation is free of every time-representation concern
+- ABSTAIN: Epoch, unit, signedness, or absolute-versus-relative meaning cannot be established
 
-CRITICAL FOR ILP32 WITH 64-BIT TIME_T:
-Even if time_t is 64-bit, narrowing patterns ARE Y2038/Y2106 risks:
-- Explicit narrowing casts: (int32_t)time_value, (int)time(NULL), (long)timestamp (if long is 32-bit in ILP32) → classify as YES
-- Implicit narrowing assignments: int32_t x = time_value; int y = time(NULL); → classify as YES
-- These patterns lose precision and can cause Y2038/Y2106 issues when the narrowed value is used
+{representation_prompt_rules(detect_y2106=True)}
 
 Be decisive! Classify each issue type independently.
 
@@ -497,21 +494,16 @@ IMPORTANT DISTINCTION:
 - SAFE: Functions that don't use time_t, use 64-bit time_t, or use unsigned time_t (Y2106, not Y2038)
 
 DECISION CRITERIA - BE CONSERVATIVE:
-- YES: Function contains CLEAR Y2038 risk (32-bit SIGNED time_t) OR narrowing patterns in ILP32 with 64-bit time_t - requires VERY HIGH confidence (>={confidence_floor})
-- NO: Function is safe OR uses 32-bit UNSIGNED time_t (Y2106, not Y2038) OR uses 64-bit time_t with NO narrowing patterns
-- ABSTAIN: Function is ambiguous, confidence < {confidence_floor}, or you're uncertain - PREFERRED over 'yes' when unsure
+- YES: Function contains a CLEAR signed Unix-seconds Y2038 risk - requires VERY HIGH confidence (>={confidence_floor})
+- NO: Named Y2038 rollover is not established. Unsigned Unix seconds, relative durations, and monotonic counters are not Y2038 merely because a 32-bit store is involved
+- ABSTAIN: Function is ambiguous, confidence < {confidence_floor}, or epoch/unit/signedness cannot be established - PREFERRED over 'yes' when unsure
 
 CRITICAL FOR LP64 WITH 64-BIT TIME_T:
 - Arithmetic operations on 64-bit time_t are SAFE (no overflow before 2038 or 2106)
-- The ONLY Y2038/Y2106 risks are NARROWING PATTERNS (see below)
 - Do NOT flag arithmetic operations as Y2038 risks in LP64 configurations
 - Example: `time_t t = time(NULL); t = t + 2147483648;` → SAFE, classify as 'no'
 
-CRITICAL FOR ILP32 WITH 64-BIT TIME_T:
-Even if time_t is 64-bit, narrowing patterns ARE Y2038/Y2106 risks:
-- Explicit narrowing casts: (int32_t)time_value, (int)time(NULL), (long)timestamp (if long is 32-bit in ILP32) → classify as YES
-- Implicit narrowing assignments: int32_t x = time_value; int y = time(NULL); → classify as YES
-- These patterns lose precision and can cause Y2038/Y2106 issues when the narrowed value is used
+{representation_prompt_rules(detect_y2106=False)}
 
 CRITICAL: CHECK THE ENVIRONMENT FACTS IN THE ANALYSIS DATA TO DETERMINE IF time_t IS SIGNED OR UNSIGNED!
 
@@ -556,10 +548,7 @@ Y2038 RISK PATTERNS (overflow BEFORE 2038):
 □ Specific arithmetic operations that cause overflow before 2038
 □ Comparison operations that assume signed time_t behavior
 □ Functions that explicitly handle negative time_t values
-□ **CRITICAL FOR ILP32 WITH 64-BIT TIME_T**: Narrowing patterns that reduce 64-bit time_t to 32-bit:
-  * Explicit narrowing casts: (int32_t)time_value, (int)time(NULL), (long)timestamp (if long is 32-bit in ILP32)
-  * Implicit narrowing assignments: int32_t x = time_value; int y = time(NULL);
-  * These lose precision and can cause Y2038/Y2106 issues when the narrowed value is used
+□ Unguarded narrowing of established Unix seconds to a signed 32-bit destination
 
 Y2106 RISK PATTERNS (overflow in 2106):
 □ 32-bit unsigned time_t variable declarations (time_t ts, time_t now, etc.)
@@ -568,7 +557,7 @@ Y2106 RISK PATTERNS (overflow in 2106):
 □ 32-bit unsigned time_t function calls (time(), mktime(), gmtime_r(), localtime_r())
 □ Zephyr-specific: timeutil_timegm(), timeutil_timegm64() (return unsigned time_t)
 □ 32-bit unsigned time_t storage/assignment (ts = time(NULL), *time_ptr = ts)
-□ struct timespec.tv_sec or struct timeval.tv_sec usage (32-bit unsigned time_t)
+□ Unguarded narrowing of established Unix seconds to uint32_t
 □ 32-bit unsigned time_t casting or conversion operations
 
 SAFE PATTERNS:
@@ -596,7 +585,7 @@ Function: static void print_message() { printf("Hello world\\n"); }
 Response: {"function_id": "test.c@print_message:20-22", "y2038_summary": "no", "y2106_summary": "no", "issue_type": "none", "confidence": 0.95, "issues": [], "needs_more_context": false, "needs": []}
 
 Function: static int nanosleep_wrapper(struct timespec *ts) { return nanosleep(ts, NULL); }
-Response: {"function_id": "test.c@nanosleep_wrapper:30-32", "y2038_summary": "no", "y2106_summary": "yes", "issue_type": "y2106", "confidence": 0.95, "issues": [{"type": "y2106", "line": 31, "description": "struct timespec.tv_sec is 32-bit unsigned time_t, overflows in 2106"}], "needs_more_context": false, "needs": []}
+Response: {"function_id": "test.c@nanosleep_wrapper:30-32", "y2038_summary": "no", "y2106_summary": "no", "issue_type": "none", "confidence": 0.95, "issues": [{"type": "duration_review", "line": 31, "description": "nanosleep uses a relative duration; timespec type alone is not a Unix-epoch rollover"}], "needs_more_context": false, "needs": []}
 """
         else:
             # Y2106 detection disabled - only Y2038 patterns
@@ -607,10 +596,7 @@ Y2038 RISK PATTERNS TO FLAG AS YES (overflow BEFORE 2038):
 □ Signed time_t arithmetic that could overflow before 2038 (large constants >= 2^30)
 □ Specific arithmetic operations that cause overflow before 2038
 □ Functions that explicitly handle negative time_t values
-□ **CRITICAL FOR ILP32 WITH 64-BIT TIME_T**: Narrowing patterns that reduce 64-bit time_t to 32-bit:
-  * Explicit narrowing casts: (int32_t)time_value, (int)time(NULL), (long)timestamp (if long is 32-bit in ILP32)
-  * Implicit narrowing assignments: int32_t x = time_value; int y = time(NULL);
-  * These lose precision and can cause Y2038/Y2106 issues when the narrowed value is used
+□ Unguarded narrowing of established Unix seconds to a signed 32-bit destination
 
 Y2106 PATTERNS (NOT Y2038 issues - flag as NO):
 □ 32-bit unsigned time_t variable declarations (time_t ts, time_t now, etc.)
@@ -619,8 +605,9 @@ Y2106 PATTERNS (NOT Y2038 issues - flag as NO):
 □ 32-bit unsigned time_t function calls (time(), mktime(), gmtime_r(), localtime_r())
 □ Zephyr-specific: timeutil_timegm(), timeutil_timegm64() (return unsigned time_t)
 □ 32-bit unsigned time_t storage/assignment (ts = time(NULL), *time_ptr = ts)
-□ struct timespec.tv_sec or struct timeval.tv_sec usage (32-bit unsigned time_t)
+□ Unguarded narrowing of established Unix seconds to uint32_t
 □ 32-bit unsigned time_t casting or conversion operations
+□ Relative-duration or monotonic-counter conversions
 
 SAFE PATTERNS (NO):
 □ Only struct tm declarations (struct tm tm = {0})
@@ -656,7 +643,7 @@ Function: static void uses_custom_time_type() { MY_TIME t = read_clock(); }
 Response: {"function_id": "test.c@uses_custom_time_type:40-42", "y2038_summary": "abstain", "confidence": 0.4, "issues": [], "needs_more_context": true, "needs": ["typedef"]}
 
 Function: static int nanosleep_wrapper(struct timespec *ts) { return nanosleep(ts, NULL); }
-Response: {"function_id": "test.c@nanosleep_wrapper:30-32", "y2038_summary": "no", "confidence": 0.95, "issues": [{"type": "y2106_not_y2038", "line": 31, "description": "struct timespec.tv_sec is 32-bit unsigned time_t, overflows in 2106 not 2038"}], "needs_more_context": false, "needs": []}
+Response: {"function_id": "test.c@nanosleep_wrapper:30-32", "y2038_summary": "no", "confidence": 0.95, "issues": [{"type": "duration_review", "line": 31, "description": "nanosleep uses a relative duration, not a Y2038 Unix-epoch rollover"}], "needs_more_context": false, "needs": []}
 """
 
         system_prompt += """
@@ -669,7 +656,7 @@ LINE NUMBER REQUIREMENTS (VERY IMPORTANT):
 - If unsure, choose the closest line in the provided function body that matches the described issue.
 - When a function's `candidate_lines` array is non-empty, each `issues[].line` MUST be one of those candidate line numbers.
 
-Be decisive: classify as YES ONLY for genuine Y2038 risks (overflow before 2038), NO for everything else (unless Y2106 mode applies as documented above).
+Classify YES only for an established named epoch rollover. Use NO when the named rollover is not established. Use ABSTAIN when epoch, unit, signedness, or absolute-versus-relative meaning cannot be established.
 """
         if self._batch_has_propagation_paths(function_batch):
             system_prompt += self._propagation_assessment_instructions()
@@ -693,17 +680,13 @@ This is iteration {iteration} of analysis for functions that needed more context
 
 {self._build_migration_rules()}
 
-CRITICAL FOR ILP32 WITH 64-BIT TIME_T:
-Even if time_t is 64-bit, narrowing patterns ARE Y2038/Y2106 risks:
-- Explicit narrowing casts: (int32_t)time_value, (int)time(NULL), (long)timestamp (if long is 32-bit in ILP32) → classify as YES
-- Implicit narrowing assignments: int32_t x = time_value; int y = time(NULL); → classify as YES
-- These patterns lose precision and can cause Y2038/Y2106 issues when the narrowed value is used
+{representation_prompt_rules(detect_y2106=self.detect_y2106)}
 
 Each entry of the analysis data's 'functions' array carries the original body, its
 absolute candidate_lines, and the context_additions gathered for it.
 
 With this additional context, provide your final analysis.
-Be decisive - this is your final chance to classify these functions.
+Classify YES only for an established named epoch rollover. Use NO or ABSTAIN when that rollover is not established or the representation remains unknown.
 
 LINE NUMBER REQUIREMENT:
 - When `issues` is non-empty, set each `issues[].line` to one of the function's `candidate_lines` (pick the most relevant match).
@@ -724,26 +707,22 @@ LINE NUMBER REQUIREMENT:
         """Build trusted instructions and untrusted payload for Stage 9, Pass 1."""
         system_prompt = f"""You are a C/C++ Y2038 auditor performing FINAL analysis with full file context.
 {self.base_client._untrusted_data_notice()}
-These functions remain ambiguous after iterative analysis, but with full file context you should be able to make a definitive decision.
+These functions remain ambiguous after iterative analysis. Use the full file context to distinguish an established named rollover from a non-epoch concern or from insufficient evidence.
 
-CRITICAL: This is the FINAL pass. You MUST make a decision - YES or NO. Only use ABSTAIN if the code is genuinely impossible to analyze even with full file context (extremely rare).
+CRITICAL: This is the FINAL pass. Classify YES only for an established named epoch rollover. Use NO when that named rollover is not established. Use ABSTAIN when epoch, unit, signedness, or absolute-versus-relative meaning still cannot be established.
 
 {self.base_client._build_environment_rules()}
 
 {self._build_migration_rules()}
 
 DECISION CRITERIA (same as Pass F1):
-- YES: Function contains time_t usage that WILL overflow BEFORE 2038 (for signed time_t) OR narrowing patterns that reduce 64-bit time_t to 32-bit in ILP32 systems
-- NO: Function is safe OR uses 32-bit unsigned time_t that overflows in 2106 (not a Y2038 issue) OR uses 64-bit time_t safely with NO narrowing patterns
+- YES: Function contains an established signed Unix-seconds limitation that can fail before 2038
+- NO: Named Y2038 rollover is not established. Unsigned Unix seconds, relative durations, and monotonic counters are not Y2038 solely because they use a 32-bit store
 - ABSTAIN: ONLY if genuinely impossible to determine even with full file context (should be extremely rare)
 
-CRITICAL FOR ILP32 WITH 64-BIT TIME_T:
-Even if time_t is 64-bit, narrowing patterns ARE Y2038/Y2106 risks:
-- Explicit narrowing casts: (int32_t)time_value, (int)time(NULL), (long)timestamp (if long is 32-bit in ILP32) → classify as YES
-- Implicit narrowing assignments: int32_t x = time_value; int y = time(NULL); → classify as YES
-- These patterns lose precision and can cause Y2038/Y2106 issues when the narrowed value is used
+{representation_prompt_rules(detect_y2106=self.detect_y2106)}
 
-Be DECISIVE! With full file context, you should be able to classify 99% of cases as YES or NO.
+Prefer a named yes or no when the representation is established. Abstain when the representation remains unknown.
 
 Each entry of the analysis data's 'functions' array carries the body, the absolute
 candidate_lines, the leading lines of the file it came from, and every typedef,
@@ -860,6 +839,9 @@ DIRECT-CALLEE TIME PROPAGATION (when present):
             paths = func.context_additions.get("propagation_paths")
             if paths:
                 facts["propagation_paths"] = paths
+            evidence = func.context_additions.get("semantic_evidence")
+            if evidence:
+                facts["semantic_evidence"] = evidence
         if include_file_context:
             facts["file_context"] = self._file_context_facts(func)
         return facts

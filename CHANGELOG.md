@@ -11,6 +11,22 @@ currently **1.3**.
 
 ## Unreleased
 
+- Distinguish named Y2038 and Y2106 epoch-rollover findings from
+  relative-duration narrowing, unsigned Unix-second narrowing, and wrapping
+  monotonic-counter concerns (issue #64). Classification now depends on
+  established representation, signedness, epoch, and unit rather than on a
+  32-bit store alone. `(uint32_t)` Unix-second narrowing under signed 64-bit
+  `time_t` is a potential Y2106 limitation, not a signed Y2038 limitation.
+  An unsigned destination does not repair an upstream signed 32-bit `time_t`
+  limitation. A `timespec` or `timeval` type, a time-related identifier, or a
+  narrowing cast alone does not establish a named epoch rollover. Established
+  duration and monotonic concerns remain reviewable as named-rollover `no`
+  results with the representation limitation explained; `no` is not a claim
+  that the operation is free of every time-related risk. Deterministic
+  semantic evidence is bounded and local. Unknown epoch or unit produces
+  review evidence without an invented calendar rollover. That evidence is
+  advisory: it does not automatically rewrite a named model verdict.
+  Public report schema 1.3 is unchanged.
 - Analyze registered `ioctl()` calls as external-interface review candidates
   when the interface data argument has established time-bearing evidence
   (issue #45). Recognition is limited to complete single-line calls and
