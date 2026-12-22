@@ -85,7 +85,7 @@ tacs scan \
 
 **Output when Y2106 detection is enabled:**
 ```
-Scan complete: 31 findings
+Scan analysis complete: 31 findings
   Y2038: 1 yes, 28 no, 0 abstain
   Y2106: 5 yes, 24 no, 0 abstain
   Total issues: 6 (1 Y2038, 5 Y2106)
@@ -230,8 +230,17 @@ The file named by `--out` (default `findings.json`) is the canonical report.
   `... publication failed: ...`. The message names the collection, record
   index, field or stage, and the exception class, never record contents,
   identifiers, or dictionary keys. `Results saved to:` is printed only after a
-  successful publication. In a `tacs repos` batch, the repository is recorded
-  as failed with error category `SCAN_FAILED`.
+  successful publication. `Published review candidates: N` is printed with that
+  success line and matches the published `candidates[]` length. Stage 3 reports
+  `IR candidate discovery: N candidates` for the intermediate IR population,
+  which can be smaller when later I/O-boundary analysis adds candidates.
+  `Scan analysis complete:` reports retained findings after analysis and before
+  publication. In a `tacs repos` batch, the repository is recorded
+  as failed with error category `SCAN_FAILED`. Successful batch publication
+  logs `{repo}: Published review candidates: N` for that repository.
+  A successful batch scan with zero retained compatibility findings
+  logs `{repo}: 0 compatibility findings retained`. Zero findings do
+  not imply zero review candidates.
 
 Check the exit status of each invocation. A file left at `--out` after a failed
 run is the previous report, not a result of that run. The scan session folder
