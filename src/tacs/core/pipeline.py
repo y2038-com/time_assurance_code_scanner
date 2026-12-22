@@ -1301,7 +1301,8 @@ class ScanningPipeline:
                     confidence=0.0,
                     reason="LLM disabled (--llm none)",
                     source_snippet=func.body[:200] if func.body else "",
-                    severity="medium"
+                    severity="medium",
+                    function_id=func.function_id,
                 )
                 # Check for I/O metadata for candidate lines in this function
                 if func.candidate_lines:

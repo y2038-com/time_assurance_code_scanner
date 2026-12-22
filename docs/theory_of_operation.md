@@ -236,9 +236,10 @@ Stage 8a function analysis
 ```
 
 LLM stages are optional. With `--llm none`, TACS still performs deterministic
-candidate discovery and emits those candidates as findings with
-`y2038_issue=abstain` for human (or later model) review. It does not attempt
-LLM-based yes/no classification.
+candidate discovery and emits function-level compatibility findings with
+`y2038_issue=abstain` for human (or later model) review. Those findings preserve
+the established analysis-unit `function_id`. The deterministic finding `symbol`
+remains empty. It does not attempt LLM-based yes/no classification.
 
 ---
 
@@ -1104,7 +1105,8 @@ rewrite and without invented propagation paths.
   affects only `findings[]`, not `candidates[]` or `assessments[]`.
 * `--llm none` sets `meta.analysis_status=not_requested` with an empty
   `assessments[]` while retaining full `candidates[]` (and existing abstain
-  compatibility findings).
+  compatibility findings). Those deterministic findings retain the established
+  function-analysis-unit `function_id` and keep an empty `symbol`.
 * `meta.candidate_summary` / `meta.assessment_summary` are reconciled from the
   serialized arrays at write time.
 * `rule_id` on candidate evidence is a durable catalog identifier when the

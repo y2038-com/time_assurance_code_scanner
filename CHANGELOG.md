@@ -11,6 +11,11 @@ currently **1.3**.
 
 ## Unreleased
 
+- Preserve the established function identifier on deterministic compatibility
+  findings when LLM analysis is disabled (issue #72). Function-first `--llm none`
+  findings now carry the same analysis-unit `function_id` already used for
+  grouped candidates. The deterministic finding symbol remains empty. Public
+  report schema 1.3 is unchanged.
 - Distinguish named Y2038 and Y2106 epoch-rollover findings from
   relative-duration narrowing, unsigned Unix-second narrowing, and wrapping
   monotonic-counter concerns (issue #64). Classification now depends on
