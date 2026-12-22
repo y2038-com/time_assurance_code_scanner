@@ -35,6 +35,14 @@ Default exclude is `**/tests/**`. Implementation fragments (`.ipp`, `.tpp`,
 `.inl`, `.tcc`) and uncommon uppercase extensions are **not** in that default
 list.
 
+`--min-risk` is an inclusive candidate-retention threshold (`low`, `medium`,
+or `high`; default `medium`). `low` retains every detector-eligible risk,
+`medium` retains medium and high, and `high` retains high-risk candidates
+only. Detector-specific scoring remains independent of this threshold. The
+threshold does not change finding severity or model confidence, and it is
+not a guarantee of complete defect coverage. A function is selected for
+analysis only when it contains at least one eligible candidate.
+
 `--include` / `--exclude` **replace** those globs rather than extending
 them. Repeat the flag to list several patterns. For `tacs repos`, a
 repository’s `scan_overrides.include` / `scan_overrides.exclude` replaces the

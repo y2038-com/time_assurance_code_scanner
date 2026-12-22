@@ -46,7 +46,11 @@ tacs scan \
   is required by the environment schema for this scenario and is an
   illustrative assumption, not a recommendation. The file is a demonstration
   target and does not describe any deployed product.
-- **Threshold:** `--min-risk medium` (the CLI default, set explicitly).
+- **Threshold:** `--min-risk medium` (the CLI default, set explicitly). The
+  threshold is an inclusive candidate-retention filter: `medium` keeps
+  medium- and high-risk candidates. Candidate risk is distinct from finding
+  severity and model confidence. Provenance records the requested `min_risk`;
+  a standalone canonical report does not necessarily record that threshold.
 
 The target is explicit because overflow risk depends on the target ABI and
 `time_t` width, not on the machine running the scan. TACS never infers the

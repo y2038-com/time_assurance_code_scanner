@@ -1000,7 +1000,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--min-risk",
         choices=list(SUPPORTED_MIN_RISKS),
         default="medium",
-        help="Minimum IR risk level to keep (default: medium; matches tacs scan)",
+        help=(
+            "Inclusive minimum candidate risk to retain "
+            "(default: medium; matches tacs scan). "
+            "low keeps all detector-eligible risks; medium keeps medium and high; "
+            "high keeps high only"
+        ),
     )
     parser.add_argument("--detect-y2106", action=argparse.BooleanOptionalAction, default=False, help="Enable Y2106 detection (default: disabled, matching tacs scan)")
     parser.add_argument("--confidence-floor", type=float, default=DEFAULT_CONFIDENCE_FLOOR, help=f"Confidence a classification needs to count as decided; the LLM prompts quote it too (default: {DEFAULT_CONFIDENCE_FLOOR})")

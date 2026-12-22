@@ -20,7 +20,13 @@ from tacs.core.path_utils import (
     display_scan_root,
     repo_relative_path,
 )
-from tacs.core.candidate_utils import candidate_id_for, prepare_candidates
+from tacs.core.candidate_utils import (
+    apply_minimum_risk,
+    candidate_id_for,
+    prepare_candidates,
+    reconcile_published_origin_candidate_ids,
+    require_supported_min_risk,
+)
 from tacs.core.discovery_manager import DiscoveryManager
 from tacs.core.ir_adapter import IRAdapter
 from tacs.core.rule_catalog import (
@@ -480,7 +486,8 @@ class ScanningPipeline:
             rules_path: Path to rules JSON file
             include_patterns: List of glob patterns to include
             exclude_patterns: List of glob patterns to exclude
-            min_risk: Minimum risk level
+            min_risk: Inclusive minimum candidate risk to retain
+                (low, medium, or high; default medium)
             output_base: If set, session output (results/scans/...) is under this path (absolute).
                         Use when running under a job working dir so paths don't depend on cwd.
             session_dir: If set, this directory is the session artifact root itself,
@@ -490,6 +497,8 @@ class ScanningPipeline:
         Returns:
             Complete scan results
         """
+        min_risk = require_supported_min_risk(min_risk)
+
         # Name persisted source paths and diagnostics relative to this root.
         self.root_path = str(Path(root_path).resolve())
         if hasattr(self, 'function_analyzer'):
@@ -862,9 +871,32 @@ class ScanningPipeline:
             elif not self.migration_from_config or not self.migration_to_config:
                 StatusLogger.timestamped_debug("Stage 6: Skipped (migration config files not provided)")
         
-        # Debug: Show sample candidates
+        # Canonical public evidence: final prepared deterministic set after I/O and
+        # migration merges, then the inclusive minimum-risk filter, before any
+        # LLM-driven Stage 7 / S1 filtering.
+        filtered_candidates = prepare_candidates(filtered_candidates)
+        pre_threshold_count = len(filtered_candidates)
+        filtered_candidates = apply_minimum_risk(filtered_candidates, min_risk)
+        filtered_candidates = reconcile_published_origin_candidate_ids(
+            filtered_candidates, root_path
+        )
+        excluded_count = pre_threshold_count - len(filtered_candidates)
+        if excluded_count:
+            StatusLogger.timestamped_print(
+                f"Minimum risk {min_risk}: "
+                f"{_format_count(excluded_count, 'candidate')} excluded"
+            )
+            session.log_message(
+                "INFO",
+                f"Minimum risk {min_risk}: "
+                f"{_format_count(excluded_count, 'candidate')} excluded",
+            )
+
+        # Debug: Show sample candidates from the eligible analysis population.
         if self.debug_candidates and filtered_candidates:
-            StatusLogger.timestamped_print(f"Sample candidates being sent to Stage S1, Pass P1:")
+            StatusLogger.timestamped_print(
+                "Sample eligible candidates after minimum-risk filtering:"
+            )
             for i, candidate in enumerate(filtered_candidates[:5]):
                 StatusLogger.timestamped_print(
                     f"  {i+1}. {self._display_path(candidate.file)}:{candidate.line} - {candidate.symbol}"
@@ -873,11 +905,10 @@ class ScanningPipeline:
                 if candidate.symbol_role:
                     StatusLogger.timestamped_print(f"     Role: {candidate.symbol_role}")
             if len(filtered_candidates) > 5:
-                StatusLogger.timestamped_print(f"  ... and {len(filtered_candidates) - 5} more candidates")
+                StatusLogger.timestamped_print(
+                    f"  ... and {len(filtered_candidates) - 5} more candidates"
+                )
 
-        # Canonical public evidence: final prepared deterministic set after I/O and
-        # migration merges, before any LLM-driven Stage 7 / S1 filtering.
-        filtered_candidates = prepare_candidates(filtered_candidates)
         self._record_canonical_candidate_evidence(filtered_candidates, root_path)
         
         # Route to appropriate analysis approach

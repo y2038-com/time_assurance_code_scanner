@@ -7,13 +7,19 @@ from __future__ import annotations
 
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-from tacs.core.path_utils import canonical_source_path
+from tacs.core.path_utils import canonical_source_path, repo_relative_path
 from tacs.core.schema import Candidate
 
 CandidateRuleIdConflictError = type("CandidateRuleIdConflictError", (ValueError,), {})
 CandidateProvenanceConflictError = type(
     "CandidateProvenanceConflictError", (ValueError,), {}
 )
+CandidateRiskError = type("CandidateRiskError", (ValueError,), {})
+
+#: Inclusive candidate-risk vocabulary used by ``--min-risk``.
+#: ``low`` retains every supported risk; ``high`` retains high-risk only.
+RISK_RANK = {"low": 0, "medium": 1, "high": 2}
+SUPPORTED_CANDIDATE_RISKS = ("low", "medium", "high")
 
 
 def normalize_candidate_file(candidate: Candidate) -> Candidate:
@@ -262,6 +268,86 @@ def sort_candidates(candidates: Iterable[Candidate]) -> List[Candidate]:
 def prepare_candidates(candidates: Sequence[Candidate]) -> List[Candidate]:
     """Normalize paths, drop exact duplicates, then sort stably."""
     return sort_candidates(dedupe_candidates(candidates))
+
+
+def require_supported_min_risk(min_risk: object) -> str:
+    """Return a supported minimum-risk threshold or fail closed.
+
+    Messages stay controlled: they do not echo the unvalidated value.
+    """
+    if not isinstance(min_risk, str) or min_risk not in RISK_RANK:
+        raise CandidateRiskError("unsupported minimum risk threshold")
+    return min_risk
+
+
+def require_supported_candidate_risk(risk: object) -> str:
+    """Return a supported candidate risk or fail closed.
+
+    Messages stay controlled: they do not echo the unvalidated value.
+    """
+    if not isinstance(risk, str) or risk not in RISK_RANK:
+        raise CandidateRiskError("unsupported candidate risk")
+    return risk
+
+
+def apply_minimum_risk(
+    candidates: Sequence[Candidate], min_risk: object
+) -> List[Candidate]:
+    """Retain candidates whose established risk meets the inclusive threshold.
+
+    Order, identity, assigned risk labels, descriptions, discovery methods,
+    and source attribution of retained records are unchanged. Retained
+    candidate objects are not copied or rewritten. Unsupported threshold or
+    candidate-risk values fail closed.
+    """
+    threshold = require_supported_min_risk(min_risk)
+    min_rank = RISK_RANK[threshold]
+    retained: List[Candidate] = []
+    for candidate in candidates:
+        risk = require_supported_candidate_risk(getattr(candidate, "risk", None))
+        if RISK_RANK[risk] >= min_rank:
+            retained.append(candidate)
+    return retained
+
+
+def published_candidate_id(candidate: Candidate, root_path: str) -> str:
+    """Public candidate_id for a prepared candidate under ``root_path``."""
+    rel = repo_relative_path(candidate.file, root_path) or candidate.file
+    return candidate_id_for(candidate, rel)
+
+
+def reconcile_published_origin_candidate_ids(
+    candidates: Sequence[Candidate], root_path: str
+) -> List[Candidate]:
+    """Drop origin candidate ids that are not in the published collection.
+
+    Propagation provenance is retained. Unknown origin ids are removed rather
+    than rewritten, and a retained candidate is not dropped solely because a
+    supporting origin was excluded. Empty origin lists remain valid.
+    """
+    known = {published_candidate_id(candidate, root_path) for candidate in candidates}
+    reconciled: List[Candidate] = []
+    for candidate in candidates:
+        paths = getattr(candidate, "propagation_paths", None)
+        if not paths:
+            reconciled.append(candidate)
+            continue
+        updated_paths = []
+        changed = False
+        for path in paths:
+            origins = list(getattr(path, "origin_candidate_ids", None) or [])
+            kept = sorted({oid for oid in origins if oid in known})
+            if kept != origins:
+                changed = True
+                path = path.model_copy(update={"origin_candidate_ids": kept})
+            updated_paths.append(path)
+        if changed:
+            reconciled.append(
+                candidate.model_copy(update={"propagation_paths": updated_paths})
+            )
+        else:
+            reconciled.append(candidate)
+    return reconciled
 
 
 def function_sort_key(function_id: str, file_path: str = "", start_line: int = 0) -> Tuple:

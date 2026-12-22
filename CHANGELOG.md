@@ -11,6 +11,19 @@ currently **1.3**.
 
 ## Unreleased
 
+- Enforce `--min-risk` as an inclusive candidate-retention threshold across
+  every deterministic discovery mechanism (issue #83). Catalog and cast
+  discovery keep their existing early filters. After I/O, migration, and final
+  candidate preparation, a shared filter retains candidates whose established
+  risk is at least the requested threshold. Default remains `medium`. `low`
+  retains all detector-eligible risks; `high` retains high-risk candidates
+  only. Detector-specific scoring and arithmetic low-risk suppression are
+  unchanged. Functions are selected for analysis only when they contain at
+  least one eligible candidate. Below-threshold-only functions are not given
+  placeholder findings. Candidate risk remains distinct from finding severity
+  and model confidence. A standalone canonical report still does not record
+  the requested threshold; CI provenance and batch effective options continue
+  to record it. Public report schema 1.3 is unchanged.
 - Distinguish intermediate IR candidate discovery counts from the published
   canonical review-candidate total (issue #68). Console output now reports
   `IR candidate discovery: N candidates` after Stage 3 and
