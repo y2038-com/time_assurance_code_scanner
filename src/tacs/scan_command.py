@@ -120,7 +120,16 @@ def _default_model() -> str:
 @click.option('--max-function-lines', type=int, default=10000, help='Maximum function lines before splitting (default: 10000)')
 @click.option('--max-macros', type=int, default=64, help='Max macros to discover (default: 64)')
 @click.option('--max-typedef-hops', type=int, default=5, help='Max typedef chain hops (default: 5)')
-@click.option('--min-risk', type=click.Choice(['low', 'medium', 'high']), default='medium', help='Minimum risk level (default: medium)')
+@click.option(
+    '--min-risk',
+    type=click.Choice(['low', 'medium', 'high']),
+    default='medium',
+    help=(
+        'Inclusive minimum candidate risk to retain (default: medium). '
+        'low keeps all detector-eligible risks; medium keeps medium and high; '
+        'high keeps high only. Detector scoring remains independent.'
+    ),
+)
 @click.option(
     '--model',
     default=_default_model,

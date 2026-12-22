@@ -52,7 +52,7 @@ merging with it.
 | `max_file_size` | integer | Byte limit per source file; omit for no limit |
 | `llm` | string | Provider: `none`, `ollama`, `openai`, `anthropic`, or `gemini` |
 | `model` | string | Model name for the selected provider (ignored when `llm` is `none`) |
-| `min_risk` | string | Minimum IR risk: `low`, `medium`, or `high` |
+| `min_risk` | string | Inclusive minimum candidate risk: `low`, `medium`, or `high` (default `medium`). `low` retains all detector-eligible risks; `medium` retains medium and high; `high` retains high only. Detector scoring remains independent of this threshold. |
 | `detect_y2106` | bool | Also assess 2106 overflow of unsigned 32-bit `time_t` |
 | `confidence_floor` | float | Minimum confidence for a classification; the LLM prompts quote it |
 | `include_no_findings` | bool | Keep findings classified as safe |
