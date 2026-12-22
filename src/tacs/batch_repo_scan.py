@@ -117,6 +117,7 @@ def run_repo_scan(job: RepoScanJob) -> dict[str, Any]:
     and importing it at module scope would be circular.
     """
     from tacs.batch_scan_repos import (
+        LOGGER,
         _build_pipeline,
         _classification_counts_payload,
         _extract_scan_metrics,
@@ -156,6 +157,11 @@ def run_repo_scan(job: RepoScanJob) -> dict[str, Any]:
     scan_out = per_repo_dir / "findings.json"
     pipeline.save_results(results_obj, str(staged))
     os.replace(staged, scan_out)
+    LOGGER.info(
+        "%s: Published review candidates: %d",
+        job.repo_key,
+        len(results_obj.candidates),
+    )
 
     finding_summary = _parse_findings_summary(scan_out)
     classification_counts = _classification_counts_payload(pipeline)

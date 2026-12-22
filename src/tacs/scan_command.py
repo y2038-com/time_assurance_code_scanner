@@ -320,12 +320,15 @@ def main(
         
         # Print summary (pipeline already logged confirmed/unclassified counts)
         StatusLogger.timestamped_print(f"Results saved to: {out}")
+        StatusLogger.timestamped_print(
+            f"Published review candidates: {len(results.candidates)}"
+        )
         
         # Print intermediate results location
         if hasattr(pipeline, 'session') and pipeline.session:
             StatusLogger.timestamped_print(f"Intermediate results saved to: {pipeline.session.scan_folder}")
             StatusLogger.timestamped_debug("  - Discovered rules: prescan/discovered_rules.json")
-            StatusLogger.timestamped_debug("  - All candidates: ir/candidates.jsonl")
+            StatusLogger.timestamped_debug("  - IR candidates: ir/candidates.jsonl")
             StatusLogger.timestamped_debug(
                 "  - Function batches: llm/stage_8_pass_2a/batches/, "
                 "llm/stage_8_pass_2b/batches/, llm/stage_9_pass_1/batches/"

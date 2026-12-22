@@ -668,9 +668,14 @@ class ScanningPipeline:
         # append more candidates later; re-prepare immediately after discovery
         # so the logged IR population is unique and ordered.
         candidates = prepare_candidates(candidates)
-        StatusLogger.timestamped_print(f"Found {_format_count(len(candidates), 'candidate')}")
+        StatusLogger.timestamped_print(
+            f"IR candidate discovery: {_format_count(len(candidates), 'candidate')}"
+        )
         session.end_timing("ir")
-        session.log_message("INFO", f"IR: Found {_format_count(len(candidates), 'candidate')}")
+        session.log_message(
+            "INFO",
+            f"IR candidate discovery: {_format_count(len(candidates), 'candidate')}",
+        )
         
         # Store original candidates count for summary
         if not hasattr(session, '_legacy_pipeline_info'):
@@ -2270,12 +2275,10 @@ class ScanningPipeline:
             function_classified = self._function_classification_counts(findings)
         
         if self.llm_type == "none":
-            if len(findings) == 0:
-                StatusLogger.timestamped_print("No Y2038 candidate findings detected")
-            else:
-                StatusLogger.timestamped_print(
-                    f"Scan complete: {_format_count(len(findings), 'finding')}"
-                )
+            StatusLogger.timestamped_print(
+                f"Scan analysis complete: {_format_count(len(findings), 'finding')}"
+            )
+            if len(findings) != 0:
                 StatusLogger.timestamped_print(
                     f"{yes_count} confirmed Y2038 issues; "
                     f"{_format_count(abstain_count, 'compatibility finding record')} "
@@ -2306,7 +2309,7 @@ class ScanningPipeline:
             total_issues = yes_count + y2106_yes - sum(1 for f in findings if f.issue_type == TimeIssueType.BOTH)
             
             StatusLogger.timestamped_print(
-                f"Scan complete: {_format_count(len(findings), 'finding record')} retained"
+                f"Scan analysis complete: {_format_count(len(findings), 'finding record')} retained"
             )
             StatusLogger.timestamped_print(
                 "  Final function classifications: "
@@ -2489,7 +2492,7 @@ Token Usage:
         if hasattr(session, '_legacy_pipeline_info') and session._legacy_pipeline_info:
             info = session._legacy_pipeline_info
             if "candidates_count" in info:
-                summary += f"\n- Candidates found: {info['candidates_count']}"
+                summary += f"\n- IR candidate discovery: {info['candidates_count']}"
             if "filtered_candidates_count" in info:
                 summary += f"\n- After structural filter: {info['filtered_candidates_count']}"
             if "stage_s1_pass_p1_survivors" in info:
@@ -2524,7 +2527,7 @@ Timing (ms):
         session.create_latest_symlink()
         session.update_index()
         
-        session.log_message("INFO", f"Scan completed: {len(findings)} final findings")
+        session.log_message("INFO", f"Scan analysis completed: {len(findings)} final findings")
         
         # Create scan metadata (display forms — findings are already repo-relative)
         from tacs.core.model_assessment import (

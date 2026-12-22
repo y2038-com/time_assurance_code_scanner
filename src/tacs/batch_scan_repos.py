@@ -338,7 +338,7 @@ def _format_no_llm_repo_summary(repo_key: str, finding_summary: dict[str, int]) 
     """Build the per-repo INFO summary line when LLM classification is disabled."""
     total = int(finding_summary.get("total_findings", 0) or 0)
     if total == 0:
-        return f"{repo_key}: No Y2038 candidate findings detected"
+        return f"{repo_key}: 0 compatibility findings retained"
     yes = int(finding_summary.get("yes_findings", 0) or 0)
     abstain = int(finding_summary.get("abstain_findings", 0) or 0)
     return (

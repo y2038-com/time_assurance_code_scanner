@@ -11,6 +11,14 @@ currently **1.3**.
 
 ## Unreleased
 
+- Distinguish intermediate IR candidate discovery counts from the published
+  canonical review-candidate total (issue #68). Console output now reports
+  `IR candidate discovery: N candidates` after Stage 3 and
+  `Published review candidates: N` only after successful report publication.
+  Pre-publication analysis completion is labeled `Scan analysis complete`.
+  A successful batch scan with zero retained findings now reports
+  `{repo}: 0 compatibility findings retained`.
+  Public report schema 1.3 is unchanged.
 - Preserve the established function identifier on deterministic compatibility
   findings when LLM analysis is disabled (issue #72). Function-first `--llm none`
   findings now carry the same analysis-unit `function_id` already used for

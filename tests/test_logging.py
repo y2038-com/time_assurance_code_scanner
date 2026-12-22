@@ -188,19 +188,21 @@ def test_scan_default_info_shows_stages(tmp_path: Path) -> None:
     # Operational INFO lines
     assert "Stage 1: Found" in err
     assert "Stage 3: IR candidate discovery" in err
-    assert "Found" in err and "candidates" in err
+    assert "IR candidate discovery:" in err
     assert "Stage 4: After filtering:" in err
     # Count nouns are pluralized, so match the part that does not vary with N.
     assert "Extracted" in err and "containing candidates" in err
-    assert "Scan complete:" in err
+    assert "Scan analysis complete:" in err
+    assert "Published review candidates:" in err
     assert "confirmed Y2038 issues" in err
     assert "no model classification because LLM analysis was disabled" in err
     assert "compatibility finding record" in err
     # Singular candidate wording for count==1
-    assert "Found 1 candidate" in err
+    assert "IR candidate discovery: 1 candidate" in err
     assert "After filtering: 1 candidate" in err
-    assert "Found 1 candidates" not in err
+    assert "IR candidate discovery: 1 candidates" not in err
     assert "After filtering: 1 candidates" not in err
+    assert "Scan complete:" not in err
     assert "Total issues:" not in err
     # Demoted sub-stage / skip chatter must not appear at INFO
     assert "Updating rules with discoveries" not in err
@@ -270,7 +272,9 @@ def test_scan_zero_candidates_uses_clean_wording(tmp_path: Path) -> None:
     )
     assert result.exit_code == 0, result.stderr
     err = result.stderr or ""
-    assert "No Y2038 candidate findings detected" in err
+    assert "Scan analysis complete: 0 findings" in err
+    assert "Published review candidates: 0" in err
+    assert "No Y2038 candidate findings detected" not in err
     assert "no model classification because LLM analysis was disabled" not in err
 
 
@@ -298,7 +302,7 @@ def test_scan_y2106_breakdown_is_debug_only(tmp_path: Path) -> None:
     )
     assert info.exit_code == 0, info.stderr
     info_err = info.stderr or ""
-    assert "Scan complete:" in info_err
+    assert "Scan analysis complete:" in info_err
     assert "  Y2038:" not in info_err
     assert "  Y2106:" not in info_err
     assert "Total issues:" not in info_err
@@ -336,7 +340,7 @@ def test_format_no_llm_repo_summary_wording() -> None:
 
     assert (
         _format_no_llm_repo_summary("repo_a", {"total_findings": 0, "yes_findings": 0, "abstain_findings": 0})
-        == "repo_a: No Y2038 candidate findings detected"
+        == "repo_a: 0 compatibility findings retained"
     )
     assert (
         _format_no_llm_repo_summary(
@@ -603,7 +607,7 @@ def test_session_summary_no_llm_uses_candidate_wording(
 
     summary = (session.findings_dir / "summary.txt").read_text(encoding="utf-8")
     assert "- Candidate findings retained: 2 (LLM disabled)" in summary
-    assert "- Candidates found: 40" in summary
+    assert "- IR candidate discovery: 40" in summary
     assert "- After structural filter: 40" in summary
     assert "Final function classifications" not in summary
     assert "Retained finding records" not in summary
