@@ -2,14 +2,20 @@
 
 All notable changes to the public Time Assurance Code Scanner (`tacs`) are
 documented here. Versions follow [PEP 440](https://peps.python.org/pep-0440/).
-The current Git tag is ``v0.2.0`` for package version ``0.2.0``. Pre-releases
-used a dotted tag form (for example ``v0.2.0-rc.3``) with the PEP 440 package
-form (``0.2.0rc3``).
+Package version ``0.3.0`` corresponds to Git release tag ``v0.3.0``. The
+release date uses UTC and must be confirmed before tagging. Pre-releases used a
+dotted tag form (for example ``v0.2.0-rc.3``) with the PEP 440 package form
+(``0.2.0rc3``).
 
 The public JSON result shape is versioned separately as `schema_version` and is
 currently **1.3**.
 
-## Unreleased
+## 0.3.0 — 2026-12-23
+
+Package version is **0.3.0**; the public report schema remains **1.3**. This
+section records the complete technical changes since **0.2.0**. Findings, SARIF
+results, and model assessments remain review candidates, not certification that
+code is free of time-related failures.
 
 - Enforce `--min-risk` as an inclusive candidate-retention threshold across
   every deterministic discovery mechanism (issue #83). Catalog and cast

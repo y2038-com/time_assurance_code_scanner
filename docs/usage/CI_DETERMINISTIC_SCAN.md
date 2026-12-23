@@ -269,10 +269,11 @@ python -m pip install "time-assurance-code-scanner @ git+https://github.com/y203
 
 The demonstration was validated with this commit. That source snapshot reports
 package version `0.2.0` but includes development changes made after the 0.2.0
-release, so installing the released 0.2.0 distribution from PyPI does not
-reproduce the validated demonstration. Pin a full 40-character commit SHA
-rather than a branch or tag name. Pinning the TACS source does not pin its
-Python dependencies, which are resolved at install time.
+release. The released v0.2.0 PyPI distribution does not contain these later
+scanner changes. TACS v0.3.0 includes them. The historical demonstration
+remains pinned to the exact validated source revision. Pin a full 40-character
+commit SHA rather than a branch or tag name. Pinning the TACS source does not
+pin its Python dependencies, which are resolved at install time.
 
 ### Rules, configuration, and scan
 
@@ -389,9 +390,11 @@ the copy validated below is
 
 The workflow installs TACS git revision
 [`a617ac7bbc8d047f18c2c64c02c9ff744bf75300`](https://github.com/y2038-com/time_assurance_code_scanner/commit/a617ac7bbc8d047f18c2c64c02c9ff744bf75300).
-`tacs version` on that revision still reports package `0.2.0`. That package
-version on PyPI does not contain this SARIF export. The artifact-only workflow
-in the same repository stays pinned to the earlier revision
+`tacs version` on that revision still reports package `0.2.0`. The released
+v0.2.0 PyPI distribution does not contain this SARIF export. TACS v0.3.0
+includes SARIF support. The historical demonstration remains pinned to the
+exact validated source revision. The artifact-only workflow in the same
+repository stays pinned to the earlier revision
 `9ca6e740eba5a07e1a9ca69678c919790584819a`.
 
 Rendering uses the public CLI. The canonical JSON report stays authoritative:
