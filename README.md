@@ -15,17 +15,28 @@ This repository is the open-source scanner engine and CLI. It is the code-scanni
 
 ## Status
 
-**v0.2.0** — stable CLI-first scanning pipeline. Public
+**v0.3.0** — stable CLI-first scanning pipeline. Public
 result documents use **schema_version `1.3`** (`candidates[]`, `assessments[]`,
 `findings[]`, optional `meta.llm_provider` / `meta.reasoning_effort`, and
 optional `candidates[].propagation_paths`). Schema **1.0**–**1.2** reports still
 load and render. See [CHANGELOG.md](CHANGELOG.md).
+
+Since **v0.2.0**, this release adds deterministic CI/CD integration, SARIF 2.1.0
+export, eight built-in environment profiles with `tacs configs` and
+`--config-id`, stricter environment-configuration validation, fail-closed
+canonical report publication, complete eligible-file I/O prescan, registered
+`ioctl()` external-interface analysis, improved rollover classification, restored
+deterministic function attribution, accurate published candidate counts, and
+inclusive `--min-risk` enforcement. TACS remains an engineering review aid.
+Deterministic candidates and SARIF alerts are review candidates, not confirmed
+defects.
 
 | Command | Purpose |
 |---------|---------|
 | `tacs scan` | Scan one local source tree |
 | `tacs repos` | Batch-scan git repos from a JSONL list |
 | `tacs render` | Render public scan JSON to text/HTML, or schema 1.3 reports to SARIF 2.1.0 |
+| `tacs configs` | List the eight built-in environment profile identifiers |
 | `tacs detect` | **Experimental** guess among the 8 ABI/`time_t` configs |
 
 **Default LLM mode for a first run:** `--llm none` (deterministic candidate discovery on the bundled `tests/patterns` tree; no API key). External LLMs are **opt-in** via `--llm` or `TACS_LLM_PROVIDER`.
